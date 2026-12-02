@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">MARK 31</string>
+    <string name="service_notification_listener_label">MARK 31 Unified Island</string>
+    <string name="service_live_wallpaper_label">MARK 31 Liquid Motion</string>
+    <string name="service_live_wallpaper_desc">Obsidian and silver ambient liquid glass motion wallpaper</string>
+    <string name="tile_ghost_vault_label">Ghost Vault</string>
+    <string name="tile_control_center_label">MARK 31 Control</string>
+    <string name="cd_mark31_logo">MARK 31 glass emblem</string>
+    <string name="cd_app_icon">App icon</string>
+    <string name="cd_open_hub">Open MARK 31 Hub</string>
+    <string name="cd_open_control_center">Open Control Center</string>
+    <string name="cd_avi_ai">Ask Avi AI</string>
+    <string name="cd_ghost_vault">Ghost Vault</string>
+    <string name="cd_back">Navigate back</string>
+</resources>
