@@ -16,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -49,6 +50,7 @@ import com.example.ui.sheets.DiagnosticsSafeModeModal
 import com.example.ui.sheets.PermissionsCenterModal
 import com.example.ui.sheets.WidgetPickerModal
 import com.example.ui.theme.Mark31Theme
+import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.ThemeCatalog
 import kotlinx.coroutines.launch
 
@@ -130,6 +132,7 @@ private fun Mark31RootHost(
     launchSignal: String?,
     onConsumeLaunchSignal: () -> Unit
 ) {
+    val prefsLoaded by vm.prefsLoaded.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val isDefaultLauncher by vm.isDefaultLauncher.collectAsStateWithLifecycle()
     val installedApps by vm.installedApps.collectAsStateWithLifecycle()
@@ -148,6 +151,16 @@ private fun Mark31RootHost(
     val statusBanner by vm.statusBanner.collectAsStateWithLifecycle()
     val islandState by IslandEngine.state.collectAsStateWithLifecycle()
 
+    if (!prefsLoaded) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianBlack)
+        )
+        return
+    }
+
+    val hasContactsPermission = remember(permissions) { vm.hasContactsPermission() }
     val themePreset = remember(prefs.activeThemeId) { ThemeCatalog.findById(prefs.activeThemeId) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -306,6 +319,7 @@ private fun Mark31RootHost(
                 LauncherDesktopScreen(
                     prefs = prefs,
                     isDefaultLauncher = isDefaultLauncher,
+                    hasContactsPermission = hasContactsPermission,
                     installedApps = installedApps,
                     desktopItems = desktopItems,
                     folders = folders,
@@ -315,14 +329,24 @@ private fun Mark31RootHost(
                     widgetManager = vm.widgetManager,
                     islandState = islandState,
                     spotlightContacts = spotlightContacts,
+                    getCachedIcon = vm::getCachedAppIcon,
                     loadIcon = vm::getAppIcon,
+                    onLoadShortcuts = vm::loadAppShortcuts,
                     onLaunchApp = vm::launchApp,
+                    onLaunchShortcut = vm::launchShortcut,
+                    onAddAppToDesktop = vm::addAppToDesktop,
                     onPinToDock = vm::pinToDock,
+                    onMoveDockItem = vm::moveDockItem,
+                    onUnpinFromDock = vm::unpinFromDock,
                     onRemoveDesktopItem = vm::removeDesktopItem,
                     onMergeIntoFolder = vm::createFolderByMerge,
+                    onAddItemToFolder = vm::addItemToFolder,
                     onRenameFolder = vm::renameFolder,
                     onRemoveFromFolder = vm::removeFromFolder,
+                    onDissolveFolder = vm::dissolveFolder,
                     onMoveItemPage = vm::moveOrSwapItem,
+                    onSaveAppCustomization = vm::saveAppCustomization,
+                    onResetAppCustomization = vm::resetAppCustomization,
                     onOpenHub = {
                         activeHubTab = HubTab.HOME
                         surface = RootSurface.HUB
@@ -336,7 +360,14 @@ private fun Mark31RootHost(
                         surface = RootSurface.HUB
                     },
                     onRequestRoleHome = requestRoleHome,
+                    onRequestContactsAccess = {
+                        coroutineScope.launch { vm.prefsRepo.setSpotlightContacts(true) }
+                        if (!vm.hasContactsPermission()) {
+                            runtimePermLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        }
+                    },
                     onSpotlightQueryChanged = vm::updateSpotlightQuery,
+                    onShowMessage = vm::showStatusMessage,
                     onOpenAppInfo = vm.appDiscovery::openAppInfo,
                     onUninstallApp = vm.appDiscovery::requestUninstall,
                     onAddNativeWidget = { showWidgetPicker = true }
@@ -378,6 +409,7 @@ private fun Mark31RootHost(
                             vaultUnlocked = vaultUnlocked,
                             secondSpaceCaps = secondSpaceCaps,
                             accentColor = themePreset.primaryAccent,
+                            getCachedIcon = vm::getCachedAppIcon,
                             loadIcon = vm::getAppIcon,
                             onSetupVaultSecret = vm::setupVaultSecret,
                             onVerifyVaultSecret = vm::attemptVaultUnlock,
@@ -386,7 +418,7 @@ private fun Mark31RootHost(
                             onToggleAppHidden = vm::toggleAppHidden,
                             onOpenSystemSpaceSettings = { vm.secondSpaceDetector.openSystemSecurityOrUsers() },
                             onToggleSpotlightContacts = { enabled ->
-                                if (enabled && !vm.permissionManager.hasRuntimePermission(Manifest.permission.READ_CONTACTS)) {
+                                if (enabled && !vm.hasContactsPermission()) {
                                     runtimePermLauncher.launch(Manifest.permission.READ_CONTACTS)
                                 }
                                 coroutineScope.launch { vm.prefsRepo.setSpotlightContacts(enabled) }
@@ -408,6 +440,7 @@ private fun Mark31RootHost(
                             installedApps = installedApps,
                             customizations = customizations,
                             accentColor = themePreset.primaryAccent,
+                            getCachedIcon = vm::getCachedAppIcon,
                             loadIcon = vm::getAppIcon,
                             onSelectPendingControlCenter = { design ->
                                 coroutineScope.launch { vm.prefsRepo.setPendingControlCenterDesign(design) }
@@ -432,8 +465,8 @@ private fun Mark31RootHost(
                             onToggleHaptics = { enabled ->
                                 coroutineScope.launch { vm.prefsRepo.setHapticsEnabled(enabled) }
                             },
-                            onSaveAppCustomization = { app, label, uri ->
-                                vm.saveAppCustomization(app, label, uri, null)
+                            onSaveAppCustomization = { app, label, uri, category ->
+                                vm.saveAppCustomization(app, label, uri, category)
                             },
                             onResetAppCustomization = vm::resetAppCustomization
                         )

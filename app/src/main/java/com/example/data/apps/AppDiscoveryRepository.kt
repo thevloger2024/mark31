@@ -27,6 +27,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
+import androidx.core.net.toUri
 
 enum class AppCategory(val title: String) {
     COMMUNICATION("Social & Comms"),
@@ -55,6 +56,19 @@ data class ContactSearchResult(
     val phoneNumber: String?
 )
 
+data class AppShortcutItem(
+    val id: String,
+    val shortLabel: String,
+    val longLabel: String?,
+    val packageName: String,
+    val userSerial: Long
+)
+
+sealed interface PackageSyncEvent {
+    data object FullRefresh : PackageSyncEvent
+    data class PackageRemoved(val packageName: String, val userSerial: Long) : PackageSyncEvent
+}
+
 class AppDiscoveryRepository(private val context: Context) {
 
     private val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
@@ -63,32 +77,37 @@ class AppDiscoveryRepository(private val context: Context) {
     // Bounded LRU cache for app icons to prevent per-frame bitmap decoding
     private val iconCache = object : LruCache<String, ImageBitmap>(180) {}
 
-    fun observePackageEvents(): Flow<Unit> = callbackFlow {
+    fun observePackageEvents(): Flow<PackageSyncEvent> = callbackFlow {
         val callback = object : LauncherApps.Callback() {
             override fun onPackageRemoved(packageName: String?, user: UserHandle?) {
-                packageName?.let { evictPrefix(it) }
-                trySend(Unit)
+                if (packageName != null) {
+                    evictPrefix(packageName)
+                    val serial = user?.let { userManager.getSerialNumberForUser(it) } ?: 0L
+                    trySend(PackageSyncEvent.PackageRemoved(packageName, serial))
+                } else {
+                    trySend(PackageSyncEvent.FullRefresh)
+                }
             }
 
             override fun onPackageAdded(packageName: String?, user: UserHandle?) {
-                trySend(Unit)
+                trySend(PackageSyncEvent.FullRefresh)
             }
 
             override fun onPackageChanged(packageName: String?, user: UserHandle?) {
                 packageName?.let { evictPrefix(it) }
-                trySend(Unit)
+                trySend(PackageSyncEvent.FullRefresh)
             }
 
             override fun onPackagesAvailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) {
-                trySend(Unit)
+                trySend(PackageSyncEvent.FullRefresh)
             }
 
             override fun onPackagesUnavailable(packageNames: Array<out String>?, user: UserHandle?, replacing: Boolean) {
-                trySend(Unit)
+                trySend(PackageSyncEvent.FullRefresh)
             }
         }
         launcherApps.registerCallback(callback)
-        trySend(Unit)
+        trySend(PackageSyncEvent.FullRefresh)
         awaitClose { launcherApps.unregisterCallback(callback) }
     }
 
@@ -164,9 +183,49 @@ class AppDiscoveryRepository(private val context: Context) {
         }
     }
 
+    suspend fun loadAppShortcuts(app: InstalledApp): List<AppShortcutItem> = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return@withContext emptyList()
+        if (!runCatching { launcherApps.hasShortcutHostPermission() }.getOrDefault(false)) {
+            return@withContext emptyList()
+        }
+        val profile = userManager.getUserForSerialNumber(app.userSerial) ?: Process.myUserHandle()
+        val query = LauncherApps.ShortcutQuery().apply {
+            setPackage(app.packageName)
+            setQueryFlags(
+                LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
+            )
+        }
+        runCatching {
+            launcherApps.getShortcuts(query, profile).orEmpty()
+                .filter { it.isEnabled }
+                .take(5)
+                .map { info ->
+                    AppShortcutItem(
+                        id = info.id,
+                        shortLabel = info.shortLabel?.toString().orEmpty().ifBlank { info.id },
+                        longLabel = info.longLabel?.toString(),
+                        packageName = app.packageName,
+                        userSerial = app.userSerial
+                    )
+                }
+        }.getOrDefault(emptyList())
+    }
+
+    fun launchShortcut(shortcut: AppShortcutItem): Result<Unit> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) {
+            return Result.failure(UnsupportedOperationException("App shortcuts require Android 7.1+"))
+        }
+        return runCatching {
+            val profile = userManager.getUserForSerialNumber(shortcut.userSerial) ?: Process.myUserHandle()
+            launcherApps.startShortcut(shortcut.packageName, shortcut.id, null, null, profile)
+        }
+    }
+
     fun openAppInfo(packageName: String) {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = Uri.parse("package:$packageName")
+            data = "package:$packageName".toUri()
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         if (intent.resolveActivity(context.packageManager) != null) {
@@ -176,7 +235,7 @@ class AppDiscoveryRepository(private val context: Context) {
 
     fun requestUninstall(packageName: String) {
         val intent = Intent(Intent.ACTION_DELETE).apply {
-            data = Uri.parse("package:$packageName")
+            data = "package:$packageName".toUri()
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         if (intent.resolveActivity(context.packageManager) != null) {
@@ -228,7 +287,14 @@ class AppDiscoveryRepository(private val context: Context) {
             val end = System.currentTimeMillis()
             val start = end - 7L * 24L * 60L * 60L * 1000L
             val stats = mgr.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end) ?: return emptyMap()
-            stats.associate { it.packageName to it.lastTimeUsed }
+            val merged = HashMap<String, Long>(stats.size)
+            for (stat in stats) {
+                val prev = merged[stat.packageName] ?: 0L
+                if (stat.lastTimeUsed > prev) {
+                    merged[stat.packageName] = stat.lastTimeUsed
+                }
+            }
+            merged
         }.getOrDefault(emptyMap())
     }
 
@@ -257,12 +323,13 @@ class AppDiscoveryRepository(private val context: Context) {
     }
 
     private fun drawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
-        if (drawable is BitmapDrawable && drawable.bitmap != null) {
-            return Bitmap.createScaledBitmap(drawable.bitmap, sizePx, sizePx, true)
+        val targetSize = sizePx.coerceAtLeast(1)
+        if (drawable is BitmapDrawable && drawable.bitmap != null && !drawable.bitmap.isRecycled) {
+            return Bitmap.createScaledBitmap(drawable.bitmap, targetSize, targetSize, true)
         }
-        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        drawable.setBounds(0, 0, sizePx, sizePx)
+        drawable.setBounds(0, 0, targetSize, targetSize)
         drawable.draw(canvas)
         return bitmap
     }

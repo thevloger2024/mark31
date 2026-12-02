@@ -274,6 +274,7 @@ fun HubPrivacyTab(
     vaultUnlocked: Boolean,
     secondSpaceCaps: SecondSpaceCapabilities,
     accentColor: Color,
+    getCachedIcon: (String) -> ImageBitmap? = { null },
     loadIcon: suspend (InstalledApp) -> ImageBitmap?,
     onSetupVaultSecret: (String) -> Unit,
     onVerifyVaultSecret: (String) -> Boolean,
@@ -407,6 +408,7 @@ fun HubPrivacyTab(
                             showLabel = false,
                             editMode = false,
                             reduceMotion = true,
+                            getCachedIcon = getCachedIcon,
                             loadIcon = loadIcon,
                             onClick = {},
                             onLongClick = {}

@@ -27,15 +27,29 @@ interface DesktopDao {
     @Query("SELECT * FROM desktop_folders ORDER BY pageIndex ASC, row ASC, column ASC")
     fun observeFolders(): Flow<List<FolderEntity>>
 
+    @Query("SELECT * FROM desktop_folders")
+    suspend fun getFoldersOnce(): List<FolderEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFolder(folder: FolderEntity)
 
     @Query("DELETE FROM desktop_folders WHERE folderId = :folderId")
     suspend fun deleteFolder(folderId: String)
 
+    @Query("DELETE FROM desktop_items WHERE itemKey IN (:itemKeys)")
+    suspend fun deleteItems(itemKeys: List<String>)
+
     @Transaction
     suspend fun moveItemsAtomically(updatedItems: List<DesktopItemEntity>) {
         upsertItems(updatedItems)
+    }
+
+    @Transaction
+    suspend fun dissolveFolderAtomically(folderId: String, restoredItems: List<DesktopItemEntity>) {
+        if (restoredItems.isNotEmpty()) {
+            upsertItems(restoredItems)
+        }
+        deleteFolder(folderId)
     }
 }
 

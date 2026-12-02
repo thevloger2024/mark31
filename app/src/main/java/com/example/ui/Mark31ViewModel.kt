@@ -16,8 +16,10 @@ import com.example.core.PermissionKey
 import com.example.core.PermissionManager
 import com.example.data.apps.AppCategory
 import com.example.data.apps.AppDiscoveryRepository
+import com.example.data.apps.AppShortcutItem
 import com.example.data.apps.ContactSearchResult
 import com.example.data.apps.InstalledApp
+import com.example.data.apps.PackageSyncEvent
 import com.example.data.local.AppCustomizationEntity
 import com.example.data.local.DesktopItemEntity
 import com.example.data.local.DiagnosticLogEntity
@@ -50,7 +52,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -88,6 +89,9 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
     val secondSpaceDetector = SecondSpaceDetector(application)
     val widgetManager = LauncherAppWidgetManager(application)
     private val overlayHost = IslandOverlayHost(application)
+
+    private val _prefsLoaded = MutableStateFlow(false)
+    val prefsLoaded: StateFlow<Boolean> = _prefsLoaded.asStateFlow()
 
     val prefs: StateFlow<Mark31Prefs> = prefsRepo.prefsFlow.stateIn(
         scope = viewModelScope,
@@ -146,7 +150,8 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
         IslandEngine.attachSystemBatteryMonitor(application)
 
         viewModelScope.launch {
-            prefs.collectLatest { p ->
+            prefsRepo.prefsFlow.collectLatest { p ->
+                _prefsLoaded.value = true
                 haptics.enabled = p.hapticsEnabled && !p.safeModeEnabled
                 IslandEngine.setStyle(p.islandStyle)
                 val canOverlay = permissionManager.canDrawOverlays()
@@ -157,8 +162,11 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         viewModelScope.launch {
-            appDiscovery.observePackageEvents().collectLatest {
-                refreshInstalledApps()
+            appDiscovery.observePackageEvents().collectLatest { event ->
+                when (event) {
+                    PackageSyncEvent.FullRefresh -> refreshInstalledApps(reconcileOrphans = true)
+                    is PackageSyncEvent.PackageRemoved -> reconcileRemovedPackage(event.packageName, event.userSerial)
+                }
             }
         }
 
@@ -175,12 +183,91 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
         _availableExternalWidgets.value = widgetManager.getInstalledProviders()
     }
 
-    fun refreshInstalledApps() {
+    fun refreshInstalledApps(reconcileOrphans: Boolean = false) {
         viewModelScope.launch {
             val includeUsage = permissionManager.hasUsageAccess()
             val apps = appDiscovery.loadInstalledApps(includeUsage)
             _installedApps.value = apps
             seedInitialDesktopIfEmpty(apps)
+            if (reconcileOrphans && apps.isNotEmpty()) {
+                reconcileOrphanedItems(apps)
+            }
+        }
+    }
+
+    private suspend fun reconcileRemovedPackage(packageName: String, userSerial: Long) {
+        val allItems = desktopDao.getDesktopItemsOnce()
+        val removedItems = allItems.filter { it.packageName == packageName && it.userSerial == userSerial }
+        if (removedItems.isNotEmpty()) {
+            desktopDao.deleteItems(removedItems.map { it.itemKey })
+            val affectedFolders = removedItems.mapNotNull { it.folderId }.distinct()
+            if (affectedFolders.isNotEmpty()) {
+                val postDeleteItems = desktopDao.getDesktopItemsOnce()
+                val allFolders = desktopDao.getFoldersOnce()
+                val allWidgets = widgetSlots.value
+                for (folderId in affectedFolders) {
+                    cleanupSparseFolder(folderId, postDeleteItems, allFolders, allWidgets)
+                }
+            }
+        }
+        refreshInstalledApps(reconcileOrphans = false)
+    }
+
+    private suspend fun reconcileOrphanedItems(apps: List<InstalledApp>) {
+        val activeSerials = apps.map { it.userSerial }.toSet()
+        val activeKeys = apps.map { it.appKey }.toSet()
+        val allItems = desktopDao.getDesktopItemsOnce()
+        val orphaned = allItems.filter { item ->
+            item.userSerial in activeSerials && "${item.packageName}#${item.userSerial}" !in activeKeys
+        }
+        if (orphaned.isEmpty()) return
+        desktopDao.deleteItems(orphaned.map { it.itemKey })
+        val postDeleteItems = desktopDao.getDesktopItemsOnce()
+        val allFolders = desktopDao.getFoldersOnce()
+        val allWidgets = widgetSlots.value
+        for (folderId in orphaned.mapNotNull { it.folderId }.distinct()) {
+            cleanupSparseFolder(folderId, postDeleteItems, allFolders, allWidgets)
+        }
+    }
+
+    private suspend fun cleanupSparseFolder(
+        folderId: String,
+        allItems: List<DesktopItemEntity>,
+        allFolders: List<FolderEntity>,
+        allWidgets: List<WidgetSlotEntity>
+    ) {
+        val members = allItems.filter { it.folderId == folderId }
+        when {
+            members.isEmpty() -> desktopDao.deleteFolder(folderId)
+            members.size == 1 -> {
+                val folder = allFolders.firstOrNull { it.folderId == folderId }
+                val survivor = members.first()
+                val cell = if (folder != null) {
+                    GridCell(folder.pageIndex, folder.row, folder.column)
+                } else {
+                    LauncherLogic.findFirstOpenCell(
+                        startPage = survivor.pageIndex,
+                        maxPages = 5,
+                        cols = prefs.value.gridColumns,
+                        rows = prefs.value.gridRows,
+                        allItems = allItems,
+                        allFolders = allFolders,
+                        allWidgets = allWidgets
+                    )
+                }
+                desktopDao.dissolveFolderAtomically(
+                    folderId = folderId,
+                    restoredItems = listOf(
+                        survivor.copy(
+                            folderId = null,
+                            isDock = false,
+                            pageIndex = cell.pageIndex,
+                            row = cell.row,
+                            column = cell.column
+                        )
+                    )
+                )
+            }
         }
     }
 
@@ -241,7 +328,12 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
         saveLastKnownGoodSnapshot("Initial Default Layout")
     }
 
+    fun getCachedAppIcon(appKey: String): ImageBitmap? = appDiscovery.getCachedIcon(appKey)
+
     suspend fun getAppIcon(app: InstalledApp): ImageBitmap? = appDiscovery.loadAppIcon(app)
+
+    suspend fun loadAppShortcuts(app: InstalledApp): List<AppShortcutItem> =
+        appDiscovery.loadAppShortcuts(app)
 
     fun launchApp(app: InstalledApp) {
         haptics.trigger(HapticCue.TAP)
@@ -251,37 +343,89 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun launchShortcut(shortcut: AppShortcutItem) {
+        haptics.trigger(HapticCue.TAP)
+        appDiscovery.launchShortcut(shortcut).onFailure { err ->
+            _statusBanner.value = "Unable to open shortcut ${shortcut.shortLabel}: ${err.localizedMessage}"
+        }
+    }
+
     fun moveOrSwapItem(item: DesktopItemEntity, targetPage: Int, targetRow: Int, targetCol: Int) {
         viewModelScope.launch {
+            val safePage = targetPage.coerceIn(0, 4)
+            val safeRow = targetRow.coerceIn(0, (prefs.value.gridRows - 1).coerceAtLeast(0))
+            val safeCol = targetCol.coerceIn(0, (prefs.value.gridColumns - 1).coerceAtLeast(0))
+
+            val pageWidgets = widgetSlots.value.filter { it.pageIndex == safePage }
+            if (LauncherLogic.isOccupiedByWidget(pageWidgets, safeRow, safeCol)) {
+                _statusBanner.value = "Slot occupied by widget."
+                return@launch
+            }
+
+            val allFolders = desktopDao.getFoldersOnce()
+            val targetFolder = allFolders.firstOrNull {
+                it.pageIndex == safePage && it.row == safeRow && it.column == safeCol
+            }
+            if (targetFolder != null) {
+                addItemToFolder(item, targetFolder)
+                return@launch
+            }
+
             val all = desktopDao.getDesktopItemsOnce()
             val occupant = all.firstOrNull {
-                !it.isDock && it.folderId == null && it.pageIndex == targetPage &&
-                    it.row == targetRow && it.column == targetCol && it.itemKey != item.itemKey
+                !it.isDock && it.folderId == null && it.pageIndex == safePage &&
+                    it.row == safeRow && it.column == safeCol && it.itemKey != item.itemKey
             }
+            val updatedKey = if (item.isDock) "grid_${item.packageName}#${item.userSerial}" else item.itemKey
             val updates = mutableListOf(
                 item.copy(
-                    pageIndex = targetPage,
-                    row = targetRow,
-                    column = targetCol,
+                    itemKey = updatedKey,
+                    pageIndex = safePage,
+                    row = safeRow,
+                    column = safeCol,
                     isDock = false,
                     folderId = null
                 )
             )
-            if (occupant != null) {
+            if (occupant != null && !item.isDock && item.folderId == null) {
                 updates += occupant.copy(
                     pageIndex = item.pageIndex,
                     row = item.row,
                     column = item.column,
-                    isDock = item.isDock,
-                    folderId = item.folderId
+                    isDock = false,
+                    folderId = null
                 )
+            }
+            if (item.isDock && updatedKey != item.itemKey) {
+                desktopDao.deleteItem(item.itemKey)
             }
             desktopDao.moveItemsAtomically(updates)
             haptics.trigger(HapticCue.DROP)
         }
     }
 
+    fun addItemToFolder(item: DesktopItemEntity, folder: FolderEntity) {
+        viewModelScope.launch {
+            val updatedKey = if (item.isDock) "grid_${item.packageName}#${item.userSerial}" else item.itemKey
+            if (item.isDock && updatedKey != item.itemKey) {
+                desktopDao.deleteItem(item.itemKey)
+            }
+            desktopDao.upsertItem(
+                item.copy(
+                    itemKey = updatedKey,
+                    folderId = folder.folderId,
+                    isDock = false,
+                    pageIndex = folder.pageIndex,
+                    row = folder.row,
+                    column = folder.column
+                )
+            )
+            haptics.trigger(HapticCue.FOLDER_OPEN)
+        }
+    }
+
     fun createFolderByMerge(source: DesktopItemEntity, target: DesktopItemEntity) {
+        if (source.itemKey == target.itemKey) return
         viewModelScope.launch {
             val folderId = "folder_${System.currentTimeMillis()}"
             val folder = FolderEntity(
@@ -292,9 +436,20 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
                 column = target.column
             )
             desktopDao.upsertFolder(folder)
+            val sourceKey = if (source.isDock) "grid_${source.packageName}#${source.userSerial}" else source.itemKey
+            if (source.isDock && sourceKey != source.itemKey) {
+                desktopDao.deleteItem(source.itemKey)
+            }
             desktopDao.moveItemsAtomically(
                 listOf(
-                    source.copy(folderId = folderId, isDock = false),
+                    source.copy(
+                        itemKey = sourceKey,
+                        folderId = folderId,
+                        isDock = false,
+                        pageIndex = target.pageIndex,
+                        row = target.row,
+                        column = target.column
+                    ),
                     target.copy(folderId = folderId, isDock = false)
                 )
             )
@@ -310,31 +465,223 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
 
     fun removeFromFolder(item: DesktopItemEntity) {
         viewModelScope.launch {
-            desktopDao.upsertItem(item.copy(folderId = null))
+            val folderId = item.folderId ?: return@launch
+            val allItems = desktopDao.getDesktopItemsOnce()
+            val allFolders = desktopDao.getFoldersOnce()
+            val folder = allFolders.firstOrNull { it.folderId == folderId }
+            val remaining = allItems.filter { it.folderId == folderId && it.itemKey != item.itemKey }
+            val openCell = LauncherLogic.findFirstOpenCell(
+                startPage = folder?.pageIndex ?: item.pageIndex,
+                maxPages = 5,
+                cols = prefs.value.gridColumns,
+                rows = prefs.value.gridRows,
+                allItems = allItems,
+                allFolders = allFolders,
+                allWidgets = widgetSlots.value
+            )
+            val movedOut = item.copy(
+                folderId = null,
+                isDock = false,
+                pageIndex = openCell.pageIndex,
+                row = openCell.row,
+                column = openCell.column
+            )
+            if (remaining.size <= 1) {
+                val restored = mutableListOf(movedOut)
+                remaining.firstOrNull()?.let { survivor ->
+                    val survivorCell = if (folder != null) {
+                        GridCell(folder.pageIndex, folder.row, folder.column)
+                    } else {
+                        LauncherLogic.findFirstOpenCell(
+                            startPage = openCell.pageIndex,
+                            maxPages = 5,
+                            cols = prefs.value.gridColumns,
+                            rows = prefs.value.gridRows,
+                            allItems = allItems + movedOut,
+                            allFolders = allFolders,
+                            allWidgets = widgetSlots.value
+                        )
+                    }
+                    restored += survivor.copy(
+                        folderId = null,
+                        isDock = false,
+                        pageIndex = survivorCell.pageIndex,
+                        row = survivorCell.row,
+                        column = survivorCell.column
+                    )
+                }
+                desktopDao.dissolveFolderAtomically(folderId, restored)
+            } else {
+                desktopDao.upsertItem(movedOut)
+            }
+            haptics.trigger(HapticCue.DROP)
         }
     }
 
-    fun pinToDock(app: InstalledApp) {
+    fun dissolveFolder(folder: FolderEntity) {
         viewModelScope.launch {
-            val currentDock = desktopDao.getDesktopItemsOnce().filter { it.isDock }
-            val nextCol = (currentDock.maxOfOrNull { it.column } ?: -1) + 1
+            val allItems = desktopDao.getDesktopItemsOnce()
+            val allFolders = desktopDao.getFoldersOnce()
+            val members = allItems.filter { it.folderId == folder.folderId }
+            if (members.isEmpty()) {
+                desktopDao.deleteFolder(folder.folderId)
+                return@launch
+            }
+            val restored = mutableListOf<DesktopItemEntity>()
+            val simulatedItems = allItems.toMutableList()
+            val simulatedFolders = allFolders.filterNot { it.folderId == folder.folderId }
+            members.forEachIndexed { idx, member ->
+                val cell = if (idx == 0) {
+                    GridCell(folder.pageIndex, folder.row, folder.column)
+                } else {
+                    LauncherLogic.findFirstOpenCell(
+                        startPage = folder.pageIndex,
+                        maxPages = 5,
+                        cols = prefs.value.gridColumns,
+                        rows = prefs.value.gridRows,
+                        allItems = simulatedItems,
+                        allFolders = simulatedFolders,
+                        allWidgets = widgetSlots.value
+                    )
+                }
+                val restoredItem = member.copy(
+                    folderId = null,
+                    isDock = false,
+                    pageIndex = cell.pageIndex,
+                    row = cell.row,
+                    column = cell.column
+                )
+                restored += restoredItem
+                simulatedItems += restoredItem
+            }
+            desktopDao.dissolveFolderAtomically(folder.folderId, restored)
+            haptics.trigger(HapticCue.DROP)
+        }
+    }
+
+    fun pinToDock(app: InstalledApp, targetCol: Int? = null) {
+        viewModelScope.launch {
+            val currentDock = desktopDao.getDesktopItemsOnce()
+                .filter { it.isDock }
+                .sortedBy { it.column }
+                .toMutableList()
+            val existingIdx = currentDock.indexOfFirst {
+                it.packageName == app.packageName && it.userSerial == app.userSerial
+            }
+            if (existingIdx != -1) {
+                if (targetCol != null) {
+                    moveDockItem(currentDock[existingIdx], targetCol)
+                } else {
+                    _statusBanner.value = "${app.originalLabel} is already pinned to the Dock."
+                }
+                return@launch
+            }
             if (currentDock.size >= 5) {
                 _statusBanner.value = "Dock holds up to 5 apps. Remove one first."
                 return@launch
             }
+            val insertAt = (targetCol ?: currentDock.size).coerceIn(0, currentDock.size)
+            val newDockItem = DesktopItemEntity(
+                itemKey = "dock_${app.appKey}",
+                packageName = app.packageName,
+                componentName = app.componentName,
+                userSerial = app.userSerial,
+                pageIndex = 0,
+                row = 0,
+                column = insertAt,
+                isDock = true
+            )
+            currentDock.add(insertAt, newDockItem)
+            val normalized = currentDock.mapIndexed { idx, entry -> entry.copy(column = idx) }
+            desktopDao.moveItemsAtomically(normalized)
+            haptics.trigger(HapticCue.DROP)
+        }
+    }
+
+    fun moveDockItem(item: DesktopItemEntity, targetCol: Int) {
+        viewModelScope.launch {
+            val currentDock = desktopDao.getDesktopItemsOnce()
+                .filter { it.isDock }
+                .sortedBy { it.column }
+                .toMutableList()
+            val fromIdx = currentDock.indexOfFirst { it.itemKey == item.itemKey }
+            if (fromIdx == -1 || currentDock.size <= 1) return@launch
+            val toIdx = targetCol.coerceIn(0, currentDock.size - 1)
+            if (fromIdx == toIdx) return@launch
+            val moved = currentDock.removeAt(fromIdx)
+            currentDock.add(toIdx, moved)
+            val normalized = currentDock.mapIndexed { idx, entry -> entry.copy(column = idx) }
+            desktopDao.moveItemsAtomically(normalized)
+            haptics.trigger(HapticCue.DROP)
+        }
+    }
+
+    fun unpinFromDock(item: DesktopItemEntity) {
+        viewModelScope.launch {
+            val allItems = desktopDao.getDesktopItemsOnce()
+            val existingDesktop = allItems.firstOrNull {
+                !it.isDock && it.packageName == item.packageName && it.userSerial == item.userSerial
+            }
+            desktopDao.deleteItem(item.itemKey)
+            if (existingDesktop == null) {
+                val cell = LauncherLogic.findFirstOpenCell(
+                    startPage = 0,
+                    maxPages = 5,
+                    cols = prefs.value.gridColumns,
+                    rows = prefs.value.gridRows,
+                    allItems = allItems,
+                    allFolders = desktopDao.getFoldersOnce(),
+                    allWidgets = widgetSlots.value
+                )
+                desktopDao.upsertItem(
+                    item.copy(
+                        itemKey = "grid_${item.packageName}#${item.userSerial}",
+                        isDock = false,
+                        folderId = null,
+                        pageIndex = cell.pageIndex,
+                        row = cell.row,
+                        column = cell.column
+                    )
+                )
+            }
+            haptics.trigger(HapticCue.DROP)
+        }
+    }
+
+    fun addAppToDesktop(app: InstalledApp, preferredPage: Int = 0) {
+        viewModelScope.launch {
+            val allItems = desktopDao.getDesktopItemsOnce()
+            val alreadyPlaced = allItems.any {
+                !it.isDock && it.packageName == app.packageName && it.userSerial == app.userSerial
+            }
+            if (alreadyPlaced) {
+                _statusBanner.value = "${app.originalLabel} is already on your Home Screen."
+                return@launch
+            }
+            val cell = LauncherLogic.findFirstOpenCell(
+                startPage = preferredPage,
+                maxPages = 5,
+                cols = prefs.value.gridColumns,
+                rows = prefs.value.gridRows,
+                allItems = allItems,
+                allFolders = desktopDao.getFoldersOnce(),
+                allWidgets = widgetSlots.value
+            )
             desktopDao.upsertItem(
                 DesktopItemEntity(
-                    itemKey = "dock_${app.appKey}",
+                    itemKey = "grid_${app.appKey}",
                     packageName = app.packageName,
                     componentName = app.componentName,
                     userSerial = app.userSerial,
-                    pageIndex = 0,
-                    row = 0,
-                    column = nextCol,
-                    isDock = true
+                    pageIndex = cell.pageIndex,
+                    row = cell.row,
+                    column = cell.column,
+                    isDock = false,
+                    itemType = "APP"
                 )
             )
             haptics.trigger(HapticCue.DROP)
+            _statusBanner.value = "Added ${app.originalLabel} to Page ${cell.pageIndex + 1}."
         }
     }
 
@@ -376,7 +723,7 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
         app: InstalledApp,
         customLabel: String?,
         customIconUri: String?,
-        customCategory: AppCategory?
+        customCategory: AppCategory? = null
     ) {
         viewModelScope.launch {
             customizationDao.upsertCustomization(
@@ -387,7 +734,7 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
                     customCategory = customCategory?.name
                 )
             )
-            _statusBanner.value = "Updated ${customLabel ?: app.originalLabel} inside MARK 31."
+            _statusBanner.value = "Updated ${customLabel?.trim()?.takeIf { it.isNotEmpty() } ?: app.originalLabel} inside MARK 31."
         }
     }
 
@@ -398,9 +745,16 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun hasContactsPermission(): Boolean =
+        permissionManager.hasRuntimePermission(android.Manifest.permission.READ_CONTACTS)
+
+    fun showStatusMessage(message: String) {
+        _statusBanner.value = message
+    }
+
     fun updateSpotlightQuery(query: String) {
         if (!prefs.value.spotlightContactsEnabled ||
-            !permissionManager.hasRuntimePermission(android.Manifest.permission.READ_CONTACTS) ||
+            !hasContactsPermission() ||
             query.length < 2
         ) {
             _spotlightContacts.value = emptyList()

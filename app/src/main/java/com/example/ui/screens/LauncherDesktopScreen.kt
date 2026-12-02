@@ -3,7 +3,6 @@
 package com.example.ui.screens
 
 import android.appwidget.AppWidgetProviderInfo
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -15,30 +14,28 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -46,42 +43,37 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -89,11 +81,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.apps.AppCategory
+import com.example.data.apps.AppShortcutItem
 import com.example.data.apps.ContactSearchResult
 import com.example.data.apps.InstalledApp
 import com.example.data.local.AppCustomizationEntity
@@ -104,9 +99,11 @@ import com.example.data.prefs.IslandMode
 import com.example.data.prefs.Mark31Prefs
 import com.example.island.IslandEngine
 import com.example.island.IslandUiState
+import com.example.ui.DesktopGridCellNode
+import com.example.ui.GridCell
+import com.example.ui.LauncherLogic
 import com.example.ui.components.UnifiedIslandOverlayCard
 import com.example.ui.theme.GlassSurface
-import com.example.ui.theme.IceCyanHighlight
 import com.example.ui.theme.NothingRedAccent
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SilverMuted
@@ -116,11 +113,33 @@ import com.example.wallpaper.WallpaperCatalog
 import com.example.widgets.ExternalWidgetHostSlot
 import com.example.widgets.LauncherAppWidgetManager
 import com.example.widgets.Mark31WidgetStackCard
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private enum class DropActionKind {
+    MOVE,
+    SWAP,
+    MERGE_FOLDER,
+    ADD_TO_FOLDER
+}
+
+private data class ActiveDragSession(
+    val item: DesktopItemEntity,
+    val app: InstalledApp,
+    val pointerRoot: Offset
+)
+
+private data class HoveredDropTarget(
+    val cell: GridCell,
+    val action: DropActionKind,
+    val targetNode: DesktopGridCellNode?
+)
 
 @Composable
 fun LauncherDesktopScreen(
     prefs: Mark31Prefs,
     isDefaultLauncher: Boolean,
+    hasContactsPermission: Boolean,
     installedApps: List<InstalledApp>,
     desktopItems: List<DesktopItemEntity>,
     folders: List<FolderEntity>,
@@ -130,19 +149,31 @@ fun LauncherDesktopScreen(
     widgetManager: LauncherAppWidgetManager,
     islandState: IslandUiState,
     spotlightContacts: List<ContactSearchResult>,
+    getCachedIcon: (String) -> ImageBitmap?,
     loadIcon: suspend (InstalledApp) -> ImageBitmap?,
+    onLoadShortcuts: suspend (InstalledApp) -> List<AppShortcutItem>,
     onLaunchApp: (InstalledApp) -> Unit,
-    onPinToDock: (InstalledApp) -> Unit,
+    onLaunchShortcut: (AppShortcutItem) -> Unit,
+    onAddAppToDesktop: (InstalledApp, Int) -> Unit,
+    onPinToDock: (InstalledApp, Int?) -> Unit,
+    onMoveDockItem: (DesktopItemEntity, Int) -> Unit,
+    onUnpinFromDock: (DesktopItemEntity) -> Unit,
     onRemoveDesktopItem: (String) -> Unit,
     onMergeIntoFolder: (DesktopItemEntity, DesktopItemEntity) -> Unit,
+    onAddItemToFolder: (DesktopItemEntity, FolderEntity) -> Unit,
     onRenameFolder: (FolderEntity, String) -> Unit,
     onRemoveFromFolder: (DesktopItemEntity) -> Unit,
+    onDissolveFolder: (FolderEntity) -> Unit,
     onMoveItemPage: (DesktopItemEntity, Int, Int, Int) -> Unit,
+    onSaveAppCustomization: (InstalledApp, String?, String?, AppCategory?) -> Unit,
+    onResetAppCustomization: (String) -> Unit,
     onOpenHub: () -> Unit,
     onOpenControlCenter: () -> Unit,
     onOpenGhostVault: () -> Unit,
     onRequestRoleHome: () -> Unit,
+    onRequestContactsAccess: () -> Unit,
     onSpotlightQueryChanged: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
     onOpenAppInfo: (String) -> Unit,
     onUninstallApp: (String) -> Unit,
     onAddNativeWidget: () -> Unit
@@ -154,14 +185,16 @@ fun LauncherDesktopScreen(
     var spotlightOpen by remember { mutableStateOf(false) }
     var openFolder by remember { mutableStateOf<FolderEntity?>(null) }
     var selectedItemForAction by remember { mutableStateOf<DesktopItemEntity?>(null) }
+    var selectedDockItemForAction by remember { mutableStateOf<DesktopItemEntity?>(null) }
+    var quickActionTarget by remember { mutableStateOf<Pair<InstalledApp, DesktopItemEntity?>?>(null) }
+    var customizingApp by remember { mutableStateOf<InstalledApp?>(null) }
 
-    BackHandler(enabled = editMode || spotlightOpen || openFolder != null) {
-        when {
-            spotlightOpen -> spotlightOpen = false
-            openFolder != null -> openFolder = null
-            editMode -> editMode = false
-        }
-    }
+    // Transient Edit-Mode Drag & Drop state (cleared cleanly on cancel / Back)
+    var dragSession by remember { mutableStateOf<ActiveDragSession?>(null) }
+    var rootTopLeft by remember { mutableStateOf(Offset.Zero) }
+    val cellBoundsMap = remember { mutableStateMapOf<GridCell, Rect>() }
+    val dockSlotBoundsMap = remember { mutableStateMapOf<Int, Rect>() }
+    var dockRowBounds by remember { mutableStateOf<Rect?>(null) }
 
     val visibleApps = remember(installedApps, prefs.hiddenAppKeys) {
         installedApps.filterNot { it.appKey in prefs.hiddenAppKeys }
@@ -170,17 +203,136 @@ fun LauncherDesktopScreen(
 
     val homePagesCount = remember(desktopItems, folders, widgetSlots) {
         val maxItemPage = desktopItems.filterNot { it.isDock }.maxOfOrNull { it.pageIndex } ?: 0
+        val maxFolderPage = folders.maxOfOrNull { it.pageIndex } ?: 0
         val maxWidgetPage = widgetSlots.maxOfOrNull { it.pageIndex } ?: 0
-        (maxOf(maxItemPage, maxWidgetPage, 1) + 1).coerceAtMost(5)
+        (maxOf(maxItemPage, maxFolderPage, maxWidgetPage, 1) + 1).coerceAtMost(5)
     }
-    // Total pages = homePagesCount + 1 (final App Library page)
     val totalPages = homePagesCount + 1
     val pagerState = rememberPagerState(pageCount = { totalPages })
 
+    BackHandler(enabled = dragSession != null || editMode || spotlightOpen || openFolder != null || quickActionTarget != null) {
+        when {
+            dragSession != null -> dragSession = null
+            quickActionTarget != null -> quickActionTarget = null
+            spotlightOpen -> {
+                onSpotlightQueryChanged("")
+                spotlightOpen = false
+            }
+            openFolder != null -> openFolder = null
+            editMode -> editMode = false
+        }
+    }
+
     var swipeDownAccumulator by remember { mutableFloatStateOf(0f) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Wallpaper layer (static drawable, custom Photo Picker URI, or procedural slate)
+    val pageNodesByPage = remember(
+        desktopItems,
+        folders,
+        widgetSlots,
+        appByKey,
+        prefs.gridColumns,
+        prefs.gridRows,
+        homePagesCount
+    ) {
+        (0 until homePagesCount).associateWith { pageIdx ->
+            LauncherLogic.layoutPageNodes(
+                pageIndex = pageIdx,
+                cols = prefs.gridColumns,
+                rows = prefs.gridRows,
+                pageItems = desktopItems.filter { !it.isDock && it.folderId == null && it.pageIndex == pageIdx },
+                pageFolders = folders.filter { it.pageIndex == pageIdx },
+                widgetsOnPage = widgetSlots.filter { it.pageIndex == pageIdx },
+                appByKey = appByKey,
+                allFolderItems = desktopItems
+            )
+        }
+    }
+
+    val currentHoverTarget: HoveredDropTarget? = remember(
+        dragSession,
+        pagerState.currentPage,
+        pageNodesByPage,
+        widgetSlots
+    ) {
+        val session = dragSession ?: return@remember null
+        val page = pagerState.currentPage
+        if (page >= homePagesCount) return@remember null
+        if (dockRowBounds?.contains(session.pointerRoot) == true) return@remember null
+        val match = cellBoundsMap.entries.firstOrNull { (cell, rect) ->
+            cell.pageIndex == page && rect.contains(session.pointerRoot)
+        } ?: return@remember null
+        val cell = match.key
+        val rect = match.value
+        val pageWidgets = widgetSlots.filter { it.pageIndex == page }
+        if (LauncherLogic.isOccupiedByWidget(pageWidgets, cell.row, cell.column)) {
+            return@remember null
+        }
+        val existingNode = pageNodesByPage[page]?.firstOrNull { it.row == cell.row && it.column == cell.column }
+        val action = when (existingNode) {
+            null -> DropActionKind.MOVE
+            is DesktopGridCellNode.FolderCell -> DropActionKind.ADD_TO_FOLDER
+            is DesktopGridCellNode.AppCell -> {
+                if (existingNode.item.itemKey == session.item.itemKey) {
+                    DropActionKind.MOVE
+                } else {
+                    val dx = abs(session.pointerRoot.x - rect.center.x)
+                    val dy = abs(session.pointerRoot.y - rect.center.y)
+                    val isCenterHit = dx < rect.width * 0.28f && dy < rect.height * 0.28f
+                    if (isCenterHit && !session.item.isDock) DropActionKind.MERGE_FOLDER else DropActionKind.SWAP
+                }
+            }
+        }
+        HoveredDropTarget(cell = cell, action = action, targetNode = existingNode)
+    }
+
+    val dockItems = remember(desktopItems) {
+        desktopItems.filter { it.isDock }.sortedBy { it.column }.take(5)
+    }
+
+    val commitDragDrop: (ActiveDragSession) -> Unit = { session ->
+        val pointer = session.pointerRoot
+        if (dockRowBounds?.contains(pointer) == true) {
+            val targetCol = dockSlotBoundsMap.entries
+                .minByOrNull { abs(it.value.center.x - pointer.x) }
+                ?.key ?: dockItems.size
+            if (session.item.isDock) {
+                onMoveDockItem(session.item, targetCol)
+            } else {
+                onPinToDock(session.app, targetCol)
+            }
+        } else {
+            val hover = currentHoverTarget
+            if (hover != null) {
+                when (hover.action) {
+                    DropActionKind.MOVE,
+                    DropActionKind.SWAP -> {
+                        onMoveItemPage(session.item, hover.cell.pageIndex, hover.cell.row, hover.cell.column)
+                    }
+                    DropActionKind.ADD_TO_FOLDER -> {
+                        val folderNode = hover.targetNode as? DesktopGridCellNode.FolderCell
+                        if (folderNode != null) {
+                            onAddItemToFolder(session.item, folderNode.folder)
+                        }
+                    }
+                    DropActionKind.MERGE_FOLDER -> {
+                        val targetApp = hover.targetNode as? DesktopGridCellNode.AppCell
+                        if (targetApp != null && targetApp.item.itemKey != session.item.itemKey) {
+                            onMergeIntoFolder(session.item, targetApp.item)
+                        }
+                    }
+                }
+            }
+        }
+        dragSession = null
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                rootTopLeft = coords.boundsInRoot().topLeft
+            }
+    ) {
         DesktopWallpaperLayer(
             prefs = prefs,
             wallpaperDrawableRes = wallpaper.drawableRes,
@@ -188,16 +340,16 @@ fun LauncherDesktopScreen(
             gradientEnd = wallpaper.gradientEnd
         )
 
-        // 2. Main Desktop Scaffold respecting status bar, display cutout, and navigation insets
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .displayCutoutPadding()
                 .navigationBarsPadding()
-                .pointerInput(editMode) {
-                    if (!editMode) {
+                .pointerInput(editMode, pagerState.currentPage, homePagesCount, spotlightOpen, openFolder) {
+                    if (!editMode && !spotlightOpen && openFolder == null && pagerState.currentPage < homePagesCount) {
                         detectVerticalDragGestures(
+                            onDragCancel = { swipeDownAccumulator = 0f },
                             onDragEnd = {
                                 if (swipeDownAccumulator > 58f) {
                                     spotlightOpen = true
@@ -211,7 +363,7 @@ fun LauncherDesktopScreen(
                     }
                 }
         ) {
-            // Top Safe Zone: Unified Island (Mode A) + subtle Hub/Control/Vault actions
+            // Top Safe Zone: Unified Island (Mode A) + Brand Trigger + Control Center
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -219,7 +371,6 @@ fun LauncherDesktopScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // MARK 31 Brand Mark: tap opens Hub, long-press enters Ghost Vault secretly!
                 Surface(
                     color = Color.Black.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(14.dp),
@@ -268,7 +419,6 @@ fun LauncherDesktopScreen(
                 }
             }
 
-            // Non-blocking prompt if not default Home launcher or Safe Mode active
             if (!isDefaultLauncher || prefs.safeModeEnabled) {
                 Surface(
                     color = if (prefs.safeModeEnabled) NothingRedAccent.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.52f),
@@ -307,12 +457,16 @@ fun LauncherDesktopScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Edit Mode • Tap an icon for Move / Folder options",
+                        text = "Edit Mode • Drag icons or tap for slot / folder options",
                         style = MaterialTheme.typography.labelSmall,
-                        color = activeTheme.primaryAccent
+                        color = activeTheme.primaryAccent,
+                        modifier = Modifier.weight(1f)
                     )
                     TextButton(
-                        onClick = { editMode = false },
+                        onClick = {
+                            dragSession = null
+                            editMode = false
+                        },
                         modifier = Modifier.testTag("desktop_done_editing_button")
                     ) {
                         Text("Done", color = SilverPrimary, fontWeight = FontWeight.SemiBold)
@@ -320,9 +474,9 @@ fun LauncherDesktopScreen(
                 }
             }
 
-            // 3. Pager: Home Pages + Final App Library Page
             HorizontalPager(
                 state = pagerState,
+                userScrollEnabled = dragSession == null,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -332,23 +486,33 @@ fun LauncherDesktopScreen(
                         pageIndex = pageIndex,
                         prefs = prefs,
                         accentColor = activeTheme.primaryAccent,
-                        appByKey = appByKey,
-                        desktopItems = desktopItems.filter { !it.isDock && it.folderId == null && it.pageIndex == pageIndex },
-                        allPageItems = desktopItems.filter { !it.isDock && it.folderId == null },
-                        folders = folders.filter { it.pageIndex == pageIndex },
-                        allFolderItems = desktopItems,
+                        nodes = pageNodesByPage[pageIndex].orEmpty(),
                         customizations = customizations,
                         widgetSlots = widgetSlots.filter { it.pageIndex == pageIndex },
                         availableWidgets = availableWidgets,
                         widgetManager = widgetManager,
                         islandState = islandState,
                         editMode = editMode,
+                        activeDragItemKey = dragSession?.item?.itemKey,
+                        hoveredDropTarget = if (currentHoverTarget?.cell?.pageIndex == pageIndex) currentHoverTarget else null,
+                        getCachedIcon = getCachedIcon,
                         loadIcon = loadIcon,
+                        onRegisterCellBounds = { cell, rect -> cellBoundsMap[cell] = rect },
+                        onStartDrag = { item, app, pointerRoot ->
+                            dragSession = ActiveDragSession(item, app, pointerRoot)
+                        },
+                        onUpdateDrag = { delta ->
+                            dragSession = dragSession?.let { it.copy(pointerRoot = it.pointerRoot + delta) }
+                        },
+                        onEndDrag = {
+                            dragSession?.let(commitDragDrop)
+                        },
+                        onCancelDrag = { dragSession = null },
                         onEnterEditMode = { editMode = true },
                         onLaunchApp = onLaunchApp,
+                        onLongPressApp = { app, item -> quickActionTarget = app to item },
                         onOpenFolder = { openFolder = it },
                         onSelectItemForEdit = { selectedItemForAction = it },
-                        onOpenSpotlight = { spotlightOpen = true },
                         onAddNativeWidget = onAddNativeWidget
                     )
                 } else {
@@ -357,16 +521,19 @@ fun LauncherDesktopScreen(
                         customizations = customizations,
                         prefs = prefs,
                         accentColor = activeTheme.primaryAccent,
+                        getCachedIcon = getCachedIcon,
                         loadIcon = loadIcon,
                         onLaunchApp = onLaunchApp,
-                        onPinToDock = onPinToDock,
+                        onAddToDesktop = { app -> onAddAppToDesktop(app, 0) },
+                        onPinToDock = { app -> onPinToDock(app, null) },
+                        onCustomizeApp = { app -> customizingApp = app },
                         onOpenAppInfo = onOpenAppInfo,
                         onUninstallApp = onUninstallApp
                     )
                 }
             }
 
-            // 4. Page Indicator Dots + Search Pill trigger
+            // Page Indicator Dots + Search Pill trigger
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -412,24 +579,30 @@ fun LauncherDesktopScreen(
                 }
             }
 
-            // 5. Floating Glass Dock (4-5 pinned apps + MARK 31 Hub entry, never showing 4 management tabs here)
-            val dockItems = remember(desktopItems) {
-                desktopItems.filter { it.isDock }.sortedBy { it.column }.take(5)
-            }
+            // Floating Glass Dock (4-5 pinned apps + MARK 31 Hub entry)
+            val dockHovered = dragSession?.let { dockRowBounds?.contains(it.pointerRoot) == true } == true
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                    .onGloballyPositioned { dockRowBounds = it.boundsInRoot() },
                 contentAlignment = Alignment.Center
             ) {
                 GlassSurface(
                     material = prefs.activeGlassMaterial,
                     shape = RoundedCornerShape(30.dp),
-                    accentColor = activeTheme.primaryAccent,
+                    accentColor = if (dockHovered) activeTheme.primaryAccent else activeTheme.primaryAccent.copy(alpha = 0.7f),
                     safeMode = prefs.safeModeEnabled,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(74.dp)
+                        .then(
+                            if (dockHovered) {
+                                Modifier.border(2.dp, activeTheme.primaryAccent, RoundedCornerShape(30.dp))
+                            } else {
+                                Modifier
+                            }
+                        )
                 ) {
                     Row(
                         modifier = Modifier
@@ -438,28 +611,67 @@ fun LauncherDesktopScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        dockItems.forEach { item ->
+                        dockItems.forEachIndexed { idx, item ->
                             val appKey = "${item.packageName}#${item.userSerial}"
                             val app = appByKey[appKey]
                             if (app != null) {
-                                LauncherAppIconTile(
-                                    app = app,
-                                    customLabel = customizations[appKey]?.customLabel,
-                                    customIconUri = customizations[appKey]?.customIconUri,
-                                    iconSize = 50.dp,
-                                    showLabel = false,
-                                    editMode = editMode,
-                                    reduceMotion = prefs.reduceMotion || prefs.safeModeEnabled,
-                                    loadIcon = loadIcon,
-                                    onClick = {
-                                        if (editMode) onRemoveDesktopItem(item.itemKey) else onLaunchApp(app)
-                                    },
-                                    onLongClick = { editMode = true }
-                                )
+                                var dockItemBounds by remember(item.itemKey) { mutableStateOf(Rect.Zero) }
+                                val isBeingDragged = dragSession?.item?.itemKey == item.itemKey
+                                Box(
+                                    modifier = Modifier
+                                        .alpha(if (isBeingDragged) 0.25f else 1f)
+                                        .onGloballyPositioned { coords ->
+                                            val rect = coords.boundsInRoot()
+                                            dockItemBounds = rect
+                                            dockSlotBoundsMap[idx] = rect
+                                        }
+                                        .then(
+                                            if (editMode) {
+                                                Modifier.pointerInput(editMode, item.itemKey) {
+                                                    detectDragGestures(
+                                                        onDragStart = { offset ->
+                                                            dragSession = ActiveDragSession(
+                                                                item = item,
+                                                                app = app,
+                                                                pointerRoot = dockItemBounds.topLeft + offset
+                                                            )
+                                                        },
+                                                        onDrag = { change, dragAmount ->
+                                                            change.consume()
+                                                            dragSession = dragSession?.let {
+                                                                it.copy(pointerRoot = it.pointerRoot + dragAmount)
+                                                            }
+                                                        },
+                                                        onDragEnd = { dragSession?.let(commitDragDrop) },
+                                                        onDragCancel = { dragSession = null }
+                                                    )
+                                                }
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                ) {
+                                    LauncherAppIconTile(
+                                        app = app,
+                                        customLabel = customizations[appKey]?.customLabel,
+                                        customIconUri = customizations[appKey]?.customIconUri,
+                                        iconSize = 50.dp,
+                                        showLabel = false,
+                                        editMode = editMode,
+                                        reduceMotion = prefs.reduceMotion || prefs.safeModeEnabled,
+                                        getCachedIcon = getCachedIcon,
+                                        loadIcon = loadIcon,
+                                        onClick = {
+                                            if (editMode) selectedDockItemForAction = item else onLaunchApp(app)
+                                        },
+                                        onLongClick = {
+                                            if (!editMode) quickActionTarget = app to item
+                                        }
+                                    )
+                                }
                             }
                         }
 
-                        // Dedicated MARK 31 Hub shortcut in dock
                         Box(
                             modifier = Modifier
                                 .testTag("dock_open_hub_button")
@@ -481,87 +693,180 @@ fun LauncherDesktopScreen(
             }
         }
 
-        // 6. Folder Overlay
+        // Floating Drag Ghost Overlay while dragging an icon
+        dragSession?.let { session ->
+            val custom = customizations[session.app.appKey]
+            val localPos = session.pointerRoot - rootTopLeft
+            Box(
+                modifier = Modifier
+                    .zIndex(20f)
+                    .offset {
+                        IntOffset(
+                            (localPos.x - 90f).roundToInt(),
+                            (localPos.y - 110f).roundToInt()
+                        )
+                    }
+                    .graphicsLayer {
+                        scaleX = 1.14f
+                        scaleY = 1.14f
+                        alpha = 0.9f
+                    }
+            ) {
+                LauncherAppIconTile(
+                    app = session.app,
+                    customLabel = custom?.customLabel,
+                    customIconUri = custom?.customIconUri,
+                    iconSize = prefs.iconSizeDp.dp,
+                    showLabel = prefs.showAppLabels,
+                    editMode = false,
+                    reduceMotion = true,
+                    getCachedIcon = getCachedIcon,
+                    loadIcon = loadIcon,
+                    onClick = {},
+                    onLongClick = {}
+                )
+            }
+        }
+
+        // Folder Modal
         openFolder?.let { folder ->
-            val members = desktopItems.filter { it.folderId == folder.folderId }
+            val latestFolder = folders.firstOrNull { it.folderId == folder.folderId } ?: folder
+            val members = desktopItems.filter { it.folderId == latestFolder.folderId }
             FolderModalDialog(
-                folder = folder,
+                folder = latestFolder,
                 members = members,
                 appByKey = appByKey,
                 customizations = customizations,
                 prefs = prefs,
+                getCachedIcon = getCachedIcon,
                 loadIcon = loadIcon,
                 onLaunchApp = {
                     openFolder = null
                     onLaunchApp(it)
                 },
                 onRename = { newTitle ->
-                    onRenameFolder(folder, newTitle)
-                    openFolder = folder.copy(title = newTitle)
+                    onRenameFolder(latestFolder, newTitle)
+                    openFolder = latestFolder.copy(title = newTitle)
                 },
-                onRemoveMember = onRemoveFromFolder,
+                onRemoveMember = { member ->
+                    onRemoveFromFolder(member)
+                    if (members.size <= 2) {
+                        openFolder = null
+                    }
+                },
+                onDissolveFolder = {
+                    onDissolveFolder(latestFolder)
+                    openFolder = null
+                },
                 onDismiss = { openFolder = null }
             )
         }
 
-        // 7. Edit Mode Item Action Sheet
-        selectedItemForAction?.let { item ->
-            val otherItems = desktopItems.filter { !it.isDock && it.folderId == null && it.itemKey != item.itemKey }
-            AlertDialog(
-                onDismissRequest = { selectedItemForAction = null },
-                containerColor = Color(0xFF141820),
-                title = { Text("Organize Item", color = SilverPrimary) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            val nextPage = (item.pageIndex + 1) % homePagesCount
-                            onMoveItemPage(item, nextPage, 2, item.column)
-                            selectedItemForAction = null
-                        }) {
-                            Text("Move to Page ${((item.pageIndex + 1) % homePagesCount) + 1}")
-                        }
-                        otherItems.firstOrNull { it.pageIndex == item.pageIndex }?.let { neighbor ->
-                            val neighborName = customizations["${neighbor.packageName}#${neighbor.userSerial}"]?.customLabel
-                                ?: appByKey["${neighbor.packageName}#${neighbor.userSerial}"]?.originalLabel
-                                ?: neighbor.packageName
-                            TextButton(onClick = {
-                                onMergeIntoFolder(item, neighbor)
-                                selectedItemForAction = null
-                            }) {
-                                Text("Merge into Folder with $neighborName")
-                            }
-                        }
-                        TextButton(onClick = {
-                            onRemoveDesktopItem(item.itemKey)
-                            selectedItemForAction = null
-                        }) {
-                            Text("Remove from Desktop", color = NothingRedAccent)
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { selectedItemForAction = null }) {
-                        Text("Close")
-                    }
-                }
+        // Normal-mode Long-Press Quick Actions Dialog (App Shortcuts + Actions)
+        quickActionTarget?.let { (app, desktopItem) ->
+            AppQuickActionsDialog(
+                app = app,
+                desktopItem = desktopItem,
+                custom = customizations[app.appKey],
+                isDefaultLauncher = isDefaultLauncher,
+                accentColor = activeTheme.primaryAccent,
+                getCachedIcon = getCachedIcon,
+                loadIcon = loadIcon,
+                onLoadShortcuts = onLoadShortcuts,
+                onLaunchShortcut = onLaunchShortcut,
+                onCustomize = { customizingApp = app },
+                onPinToDock = { onPinToDock(app, null) },
+                onMoveToDesktop = { desktopItem?.let(onUnpinFromDock) },
+                onEnterEditMode = { editMode = true },
+                onOpenAppInfo = { onOpenAppInfo(app.packageName) },
+                onUninstall = { onUninstallApp(app.packageName) },
+                onDismiss = { quickActionTarget = null }
             )
         }
 
-        // 8. Spotlight Search Overlay
+        // Edit-Mode Desktop Item Action Sheet
+        selectedItemForAction?.let { item ->
+            val appKey = "${item.packageName}#${item.userSerial}"
+            val app = appByKey[appKey]
+            val displayName = customizations[appKey]?.customLabel
+                ?: app?.originalLabel
+                ?: item.packageName
+            OrganizeDesktopItemDialog(
+                item = item,
+                displayName = displayName,
+                gridRows = prefs.gridRows,
+                gridColumns = prefs.gridColumns,
+                homePagesCount = homePagesCount,
+                pageItems = desktopItems.filter { !it.isDock && it.folderId == null && it.pageIndex == item.pageIndex },
+                pageFolders = folders.filter { it.pageIndex == item.pageIndex },
+                appByKey = appByKey,
+                customizations = customizations,
+                onMoveSlot = { page, row, col -> onMoveItemPage(item, page, row, col) },
+                onAddToFolder = { targetFolder -> onAddItemToFolder(item, targetFolder) },
+                onMergeWithItem = { neighbor -> onMergeIntoFolder(item, neighbor) },
+                onPinToDock = { app?.let { onPinToDock(it, null) } },
+                onCustomize = { app?.let { customizingApp = it } },
+                onRemoveDesktopItem = { onRemoveDesktopItem(item.itemKey) },
+                onDismiss = { selectedItemForAction = null }
+            )
+        }
+
+        // Edit-Mode Dock Item Action Sheet (replaces destructive immediate deletion)
+        selectedDockItemForAction?.let { dockItem ->
+            val appKey = "${dockItem.packageName}#${dockItem.userSerial}"
+            val app = appByKey[appKey]
+            val displayName = customizations[appKey]?.customLabel
+                ?: app?.originalLabel
+                ?: dockItem.packageName
+            OrganizeDockItemDialog(
+                item = dockItem,
+                displayName = displayName,
+                dockSize = dockItems.size,
+                onMoveDock = { newCol -> onMoveDockItem(dockItem, newCol) },
+                onMoveToDesktop = { onUnpinFromDock(dockItem) },
+                onCustomize = { app?.let { customizingApp = it } },
+                onRemoveFromDock = { onRemoveDesktopItem(dockItem.itemKey) },
+                onDismiss = { selectedDockItemForAction = null }
+            )
+        }
+
+        // App Label / Icon / Category Customization Dialog
+        customizingApp?.let { targetApp ->
+            CustomizeAppDialog(
+                app = targetApp,
+                existing = customizations[targetApp.appKey],
+                accentColor = activeTheme.primaryAccent,
+                onSave = { label, uri, category ->
+                    onSaveAppCustomization(targetApp, label, uri, category)
+                },
+                onReset = { onResetAppCustomization(targetApp.appKey) },
+                onDismiss = { customizingApp = null }
+            )
+        }
+
+        // Spotlight Search Overlay
         AnimatedVisibility(visible = spotlightOpen) {
             SpotlightSearchOverlay(
                 prefs = prefs,
                 apps = visibleApps,
                 customizations = customizations,
                 contacts = spotlightContacts,
+                hasContactsPermission = hasContactsPermission,
                 accentColor = activeTheme.primaryAccent,
+                getCachedIcon = getCachedIcon,
                 loadIcon = loadIcon,
                 onQueryChanged = onSpotlightQueryChanged,
                 onLaunchApp = {
+                    onSpotlightQueryChanged("")
                     spotlightOpen = false
                     onLaunchApp(it)
                 },
-                onDismiss = { spotlightOpen = false }
+                onEnableContactsInSpotlight = onRequestContactsAccess,
+                onShowMessage = onShowMessage,
+                onDismiss = {
+                    onSpotlightQueryChanged("")
+                    spotlightOpen = false
+                }
             )
         }
     }
@@ -600,7 +905,6 @@ private fun DesktopWallpaperLayer(
                 )
             }
         }
-        // Contrast scrim so icon labels remain crisp on bright wallpapers
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -614,23 +918,27 @@ private fun DesktopHomePage(
     pageIndex: Int,
     prefs: Mark31Prefs,
     accentColor: Color,
-    appByKey: Map<String, InstalledApp>,
-    desktopItems: List<DesktopItemEntity>,
-    allPageItems: List<DesktopItemEntity>,
-    folders: List<FolderEntity>,
-    allFolderItems: List<DesktopItemEntity>,
+    nodes: List<DesktopGridCellNode>,
     customizations: Map<String, AppCustomizationEntity>,
     widgetSlots: List<WidgetSlotEntity>,
     availableWidgets: List<AppWidgetProviderInfo>,
     widgetManager: LauncherAppWidgetManager,
     islandState: IslandUiState,
     editMode: Boolean,
+    activeDragItemKey: String?,
+    hoveredDropTarget: HoveredDropTarget?,
+    getCachedIcon: (String) -> ImageBitmap?,
     loadIcon: suspend (InstalledApp) -> ImageBitmap?,
+    onRegisterCellBounds: (GridCell, Rect) -> Unit,
+    onStartDrag: (DesktopItemEntity, InstalledApp, Offset) -> Unit,
+    onUpdateDrag: (Offset) -> Unit,
+    onEndDrag: () -> Unit,
+    onCancelDrag: () -> Unit,
     onEnterEditMode: () -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
+    onLongPressApp: (InstalledApp, DesktopItemEntity) -> Unit,
     onOpenFolder: (FolderEntity) -> Unit,
     onSelectItemForEdit: (DesktopItemEntity) -> Unit,
-    onOpenSpotlight: () -> Unit,
     onAddNativeWidget: () -> Unit
 ) {
     BoxWithConstraints(
@@ -642,53 +950,21 @@ private fun DesktopHomePage(
             )
             .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
-        // Dynamically reduce rows on shorter screens so labels never collide with the dock
         val effectiveRows = if (maxHeight < 460.dp) minOf(prefs.gridRows, 4) else prefs.gridRows
         val cols = if (maxWidth > 620.dp) maxOf(prefs.gridColumns, 5) else prefs.gridColumns
+        val nodeByCoord = remember(nodes) { nodes.associateBy { it.row to it.column } }
 
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Widgets on this page
-            widgetSlots.forEach { slot ->
-                if (slot.nativeWidgetType != null) {
-                    Mark31WidgetStackCard(
-                        material = prefs.activeGlassMaterial,
-                        islandStyle = prefs.islandStyle,
-                        accentColor = accentColor,
-                        safeMode = prefs.safeModeEnabled,
-                        islandState = islandState
-                    )
-                } else if (slot.appWidgetId != -1) {
-                    val info = availableWidgets.firstOrNull {
-                        it.provider.packageName == slot.providerPackage && it.provider.className == slot.providerClass
-                    }
-                    if (info != null) {
-                        GlassSurface(
-                            material = prefs.activeGlassMaterial,
-                            safeMode = prefs.safeModeEnabled,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(136.dp)
-                        ) {
-                            ExternalWidgetHostSlot(
-                                widgetManager = widgetManager,
-                                appWidgetId = slot.appWidgetId,
-                                providerInfo = info
-                            )
-                        }
-                    }
-                }
-            }
-
             if (widgetSlots.isEmpty() && pageIndex == 1 && editMode) {
                 Surface(
                     onClick = onAddNativeWidget,
                     shape = RoundedCornerShape(22.dp),
                     color = Color.White.copy(alpha = 0.08f),
                     border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth().height(76.dp)
+                    modifier = Modifier.fillMaxWidth().height(72.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxSize(),
@@ -702,115 +978,196 @@ private fun DesktopHomePage(
                 }
             }
 
-            // Folders + App Grid
-            val combinedCells = remember(desktopItems, folders) {
-                val fNodes = folders.map { folder -> DesktopNode.FolderNode(folder) }
-                val aNodes = desktopItems.mapNotNull { item ->
-                    val app = appByKey["${item.packageName}#${item.userSerial}"] ?: return@mapNotNull null
-                    DesktopNode.AppNode(item, app)
-                }
-                (fNodes + aNodes).take(cols * effectiveRows)
-            }
-
-            if (combinedCells.isEmpty() && widgetSlots.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (allPageItems.isEmpty()) {
-                            "Loading installed apps…"
-                        } else {
-                            "Empty page • Swipe down for Spotlight or long-press to edit"
-                        },
-                        color = SilverMuted,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.clickable { onOpenSpotlight() }
-                    )
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(cols),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    userScrollEnabled = false,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    items(
-                        items = combinedCells,
-                        key = { it.key }
-                    ) { node ->
-                        when (node) {
-                            is DesktopNode.FolderNode -> {
-                                val count = allFolderItems.count { it.folderId == node.folder.folderId }
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .clickable { onOpenFolder(node.folder) }
-                                        .padding(4.dp)
+            var r = 0
+            while (r < effectiveRows) {
+                val widgetStartingHere = widgetSlots.firstOrNull { it.row == r }
+                if (widgetStartingHere != null) {
+                    val spanRows = widgetStartingHere.spanY.coerceIn(1, effectiveRows - r)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(spanRows.toFloat())
+                    ) {
+                        if (widgetStartingHere.nativeWidgetType != null) {
+                            Mark31WidgetStackCard(
+                                material = prefs.activeGlassMaterial,
+                                islandStyle = prefs.islandStyle,
+                                accentColor = accentColor,
+                                safeMode = prefs.safeModeEnabled,
+                                islandState = islandState
+                            )
+                        } else if (widgetStartingHere.appWidgetId != -1) {
+                            val info = availableWidgets.firstOrNull {
+                                it.provider.packageName == widgetStartingHere.providerPackage &&
+                                    it.provider.className == widgetStartingHere.providerClass
+                            }
+                            if (info != null) {
+                                GlassSurface(
+                                    material = prefs.activeGlassMaterial,
+                                    safeMode = prefs.safeModeEnabled,
+                                    modifier = Modifier.fillMaxSize()
                                 ) {
-                                    GlassSurface(
-                                        material = prefs.activeGlassMaterial,
-                                        shape = RoundedCornerShape(18.dp),
-                                        accentColor = accentColor,
-                                        safeMode = prefs.safeModeEnabled,
-                                        modifier = Modifier.size(prefs.iconSizeDp.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                            Icon(Icons.Default.Folder, contentDescription = node.folder.title, tint = accentColor, modifier = Modifier.size(28.dp))
-                                            Text(
-                                                text = count.toString(),
-                                                fontSize = 10.sp,
-                                                color = ObsidianBlack,
-                                                fontWeight = FontWeight.Bold
+                                    ExternalWidgetHostSlot(
+                                        widgetManager = widgetManager,
+                                        appWidgetId = widgetStartingHere.appWidgetId,
+                                        providerInfo = info
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    r += spanRows
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        for (c in 0 until cols) {
+                            val cell = GridCell(pageIndex, r, c)
+                            val node = nodeByCoord[r to c]
+                            val isHover = hoveredDropTarget?.cell == cell
+                            var cellRect by remember(cell) { mutableStateOf(Rect.Zero) }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .onGloballyPositioned { coords ->
+                                        val rect = coords.boundsInRoot()
+                                        cellRect = rect
+                                        onRegisterCellBounds(cell, rect)
+                                    }
+                                    .then(
+                                        when {
+                                            isHover -> Modifier
+                                                .background(accentColor.copy(alpha = 0.22f))
+                                                .border(1.5.dp, accentColor, RoundedCornerShape(16.dp))
+                                            editMode -> Modifier
+                                                .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                                            else -> Modifier
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when (node) {
+                                    is DesktopGridCellNode.FolderCell -> {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .clickable { onOpenFolder(node.folder) }
+                                                .padding(4.dp)
+                                        ) {
+                                            GlassSurface(
+                                                material = prefs.activeGlassMaterial,
+                                                shape = RoundedCornerShape(18.dp),
+                                                accentColor = accentColor,
+                                                safeMode = prefs.safeModeEnabled,
+                                                modifier = Modifier.size(prefs.iconSizeDp.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                                    Icon(Icons.Default.Folder, contentDescription = node.folder.title, tint = accentColor, modifier = Modifier.size(28.dp))
+                                                    Text(
+                                                        text = node.visibleMemberCount.toString(),
+                                                        fontSize = 10.sp,
+                                                        color = ObsidianBlack,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                            if (prefs.showAppLabels) {
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(
+                                                    text = node.folder.title,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = SilverPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    is DesktopGridCellNode.AppCell -> {
+                                        val custom = customizations[node.app.appKey]
+                                        val isBeingDragged = activeDragItemKey == node.item.itemKey
+                                        Box(
+                                            modifier = Modifier
+                                                .alpha(if (isBeingDragged) 0.22f else 1f)
+                                                .then(
+                                                    if (editMode) {
+                                                        Modifier.pointerInput(editMode, node.item.itemKey) {
+                                                            detectDragGestures(
+                                                                onDragStart = { offset ->
+                                                                    onStartDrag(node.item, node.app, cellRect.topLeft + offset)
+                                                                },
+                                                                onDrag = { change, dragAmount ->
+                                                                    change.consume()
+                                                                    onUpdateDrag(dragAmount)
+                                                                },
+                                                                onDragEnd = onEndDrag,
+                                                                onDragCancel = onCancelDrag
+                                                            )
+                                                        }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                        ) {
+                                            LauncherAppIconTile(
+                                                app = node.app,
+                                                customLabel = custom?.customLabel,
+                                                customIconUri = custom?.customIconUri,
+                                                iconSize = prefs.iconSizeDp.dp,
+                                                showLabel = prefs.showAppLabels,
+                                                editMode = editMode,
+                                                reduceMotion = prefs.reduceMotion || prefs.safeModeEnabled,
+                                                getCachedIcon = getCachedIcon,
+                                                loadIcon = loadIcon,
+                                                onClick = {
+                                                    if (editMode) onSelectItemForEdit(node.item) else onLaunchApp(node.app)
+                                                },
+                                                onLongClick = {
+                                                    if (!editMode) onLongPressApp(node.app, node.item)
+                                                }
                                             )
                                         }
                                     }
-                                    if (prefs.showAppLabels) {
-                                        Spacer(modifier = Modifier.height(4.dp))
+                                    null -> Unit
+                                }
+
+                                if (isHover && hoveredDropTarget != null) {
+                                    Surface(
+                                        color = accentColor,
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = 2.dp)
+                                    ) {
                                         Text(
-                                            text = node.folder.title,
+                                            text = when (hoveredDropTarget.action) {
+                                                DropActionKind.MOVE -> "Move"
+                                                DropActionKind.SWAP -> "Swap"
+                                                DropActionKind.MERGE_FOLDER -> "Folder"
+                                                DropActionKind.ADD_TO_FOLDER -> "Add"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = SilverPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            color = ObsidianBlack,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                         )
                                     }
                                 }
                             }
-                            is DesktopNode.AppNode -> {
-                                val custom = customizations[node.app.appKey]
-                                LauncherAppIconTile(
-                                    app = node.app,
-                                    customLabel = custom?.customLabel,
-                                    customIconUri = custom?.customIconUri,
-                                    iconSize = prefs.iconSizeDp.dp,
-                                    showLabel = prefs.showAppLabels,
-                                    editMode = editMode,
-                                    reduceMotion = prefs.reduceMotion || prefs.safeModeEnabled,
-                                    loadIcon = loadIcon,
-                                    onClick = {
-                                        if (editMode) onSelectItemForEdit(node.item) else onLaunchApp(node.app)
-                                    },
-                                    onLongClick = onEnterEditMode
-                                )
-                            }
                         }
                     }
+                    r += 1
                 }
             }
         }
-    }
-}
-
-private sealed interface DesktopNode {
-    val key: String
-    data class FolderNode(val folder: FolderEntity) : DesktopNode {
-        override val key: String = "folder_${folder.folderId}"
-    }
-    data class AppNode(val item: DesktopItemEntity, val app: InstalledApp) : DesktopNode {
-        override val key: String = item.itemKey
     }
 }
 
@@ -823,12 +1180,16 @@ fun LauncherAppIconTile(
     showLabel: Boolean,
     editMode: Boolean,
     reduceMotion: Boolean,
+    getCachedIcon: (String) -> ImageBitmap? = { null },
     loadIcon: suspend (InstalledApp) -> ImageBitmap?,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val iconBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = app.appKey) {
-        value = loadIcon(app)
+    val cachedInitial = remember(app.appKey) { getCachedIcon(app.appKey) }
+    val iconBitmap by produceState<ImageBitmap?>(initialValue = cachedInitial, key1 = app.appKey) {
+        if (value == null) {
+            value = loadIcon(app)
+        }
     }
 
     val jiggleAngle = if (editMode && !reduceMotion) {
@@ -854,7 +1215,9 @@ fun LauncherAppIconTile(
             color = Color(0xFF171A22),
             shape = RoundedCornerShape(16.dp),
             border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
-            modifier = Modifier.size(iconSize)
+            modifier = Modifier
+                .size(iconSize)
+                .alpha(if (app.isSuspended) 0.52f else 1f)
         ) {
             when {
                 !customIconUri.isNullOrBlank() -> {
@@ -894,401 +1257,6 @@ fun LauncherAppIconTile(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
             )
-        }
-    }
-}
-
-@Composable
-private fun AppLibraryPage(
-    apps: List<InstalledApp>,
-    customizations: Map<String, AppCustomizationEntity>,
-    prefs: Mark31Prefs,
-    accentColor: Color,
-    loadIcon: suspend (InstalledApp) -> ImageBitmap?,
-    onLaunchApp: (InstalledApp) -> Unit,
-    onPinToDock: (InstalledApp) -> Unit,
-    onOpenAppInfo: (String) -> Unit,
-    onUninstallApp: (String) -> Unit
-) {
-    var query by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf<AppCategory?>(null) }
-
-    val filtered = remember(apps, query, selectedCategory, customizations) {
-        apps.filter { app ->
-            val label = customizations[app.appKey]?.customLabel ?: app.originalLabel
-            val catMatch = selectedCategory == null || app.category == selectedCategory
-            val qMatch = query.isBlank() || label.contains(query, ignoreCase = true)
-            catMatch && qMatch
-        }
-    }
-
-    val privateApps = remember(filtered) { filtered.filter { it.isPrivateProfile } }
-    val standardApps = remember(filtered) { filtered.filterNot { it.isPrivateProfile } }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-    ) {
-        Text(
-            text = "App Library",
-            style = MaterialTheme.typography.headlineMedium,
-            color = SilverPrimary
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Filter installed apps…") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            singleLine = true,
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("app_library_search_input")
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Category Filter Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            FilterPill(
-                label = "All",
-                selected = selectedCategory == null,
-                accent = accentColor,
-                onClick = { selectedCategory = null }
-            )
-            AppCategory.entries.take(3).forEach { cat ->
-                FilterPill(
-                    label = cat.title.substringBefore(" "),
-                    selected = selectedCategory == cat,
-                    accent = accentColor,
-                    onClick = { selectedCategory = if (selectedCategory == cat) null else cat }
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 12.dp)
-        ) {
-            if (privateApps.isNotEmpty()) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Android Private Space", style = MaterialTheme.typography.labelSmall, color = accentColor)
-                    }
-                }
-            }
-            items(standardApps + privateApps, key = { it.appKey }) { app ->
-                var menuOpen by remember { mutableStateOf(false) }
-                val custom = customizations[app.appKey]
-                GlassSurface(
-                    material = prefs.activeGlassMaterial,
-                    shape = RoundedCornerShape(18.dp),
-                    accentColor = accentColor,
-                    safeMode = prefs.safeModeEnabled,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .combinedClickable(
-                            onClick = { onLaunchApp(app) },
-                            onLongClick = { menuOpen = true }
-                        )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        LauncherAppIconTile(
-                            app = app,
-                            customLabel = custom?.customLabel,
-                            customIconUri = custom?.customIconUri,
-                            iconSize = 44.dp,
-                            showLabel = false,
-                            editMode = false,
-                            reduceMotion = true,
-                            loadIcon = loadIcon,
-                            onClick = { onLaunchApp(app) },
-                            onLongClick = { menuOpen = true }
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = custom?.customLabel ?: app.originalLabel,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = SilverPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (app.isPrivateProfile) "Private Space" else app.category.title,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SilverMuted
-                            )
-                        }
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) {
-                                Icon(Icons.Default.Settings, contentDescription = "App actions", tint = SilverMuted, modifier = Modifier.size(18.dp))
-                            }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Pin to Dock") },
-                                    onClick = { menuOpen = false; onPinToDock(app) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("App Info") },
-                                    onClick = { menuOpen = false; onOpenAppInfo(app.packageName) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Uninstall") },
-                                    onClick = { menuOpen = false; onUninstallApp(app.packageName) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FilterPill(
-    label: String,
-    selected: Boolean,
-    accent: Color,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = if (selected) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f),
-        border = BorderStroke(1.dp, if (selected) accent else Color.White.copy(alpha = 0.12f))
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) accent else SilverPrimary,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-        )
-    }
-}
-
-@Composable
-private fun FolderModalDialog(
-    folder: FolderEntity,
-    members: List<DesktopItemEntity>,
-    appByKey: Map<String, InstalledApp>,
-    customizations: Map<String, AppCustomizationEntity>,
-    prefs: Mark31Prefs,
-    loadIcon: suspend (InstalledApp) -> ImageBitmap?,
-    onLaunchApp: (InstalledApp) -> Unit,
-    onRename: (String) -> Unit,
-    onRemoveMember: (DesktopItemEntity) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var titleInput by remember(folder.title) { mutableStateOf(folder.title) }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.72f))
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.Center
-    ) {
-        GlassSurface(
-            material = prefs.activeGlassMaterial,
-            shape = RoundedCornerShape(28.dp),
-            safeMode = prefs.safeModeEnabled,
-            modifier = Modifier
-                .fillMaxWidth(0.88f)
-                .clickable(enabled = false, onClick = {})
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = titleInput,
-                        onValueChange = {
-                            titleInput = it
-                            onRename(it)
-                        },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close folder", tint = SilverMuted)
-                    }
-                }
-                Spacer(modifier = Modifier.height(14.dp))
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.height(220.dp)
-                ) {
-                    items(members, key = { it.itemKey }) { item ->
-                        val app = appByKey["${item.packageName}#${item.userSerial}"]
-                        if (app != null) {
-                            val custom = customizations[app.appKey]
-                            LauncherAppIconTile(
-                                app = app,
-                                customLabel = custom?.customLabel,
-                                customIconUri = custom?.customIconUri,
-                                iconSize = 52.dp,
-                                showLabel = true,
-                                editMode = false,
-                                reduceMotion = true,
-                                loadIcon = loadIcon,
-                                onClick = { onLaunchApp(app) },
-                                onLongClick = { onRemoveMember(item) }
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = "Long-press an app inside the folder to move it back to Desktop.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SilverMuted
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpotlightSearchOverlay(
-    prefs: Mark31Prefs,
-    apps: List<InstalledApp>,
-    customizations: Map<String, AppCustomizationEntity>,
-    contacts: List<ContactSearchResult>,
-    accentColor: Color,
-    loadIcon: suspend (InstalledApp) -> ImageBitmap?,
-    onQueryChanged: (String) -> Unit,
-    onLaunchApp: (InstalledApp) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    var query by remember { mutableStateOf("") }
-    val matchingApps = remember(query, apps, customizations) {
-        if (query.isBlank()) apps.take(8)
-        else apps.filter {
-            val label = customizations[it.appKey]?.customLabel ?: it.originalLabel
-            label.contains(query, ignoreCase = true)
-        }.take(12)
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.82f))
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(16.dp)
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = {
-                        query = it
-                        onQueryChanged(it)
-                    },
-                    placeholder = { Text("Search installed apps or contacts…") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = accentColor) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("spotlight_query_input")
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close Spotlight", tint = SilverPrimary)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(matchingApps, key = { it.appKey }) { app ->
-                    val custom = customizations[app.appKey]
-                    GlassSurface(
-                        material = prefs.activeGlassMaterial,
-                        shape = RoundedCornerShape(16.dp),
-                        safeMode = prefs.safeModeEnabled,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onLaunchApp(app) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            LauncherAppIconTile(
-                                app = app,
-                                customLabel = custom?.customLabel,
-                                customIconUri = custom?.customIconUri,
-                                iconSize = 40.dp,
-                                showLabel = false,
-                                editMode = false,
-                                reduceMotion = true,
-                                loadIcon = loadIcon,
-                                onClick = { onLaunchApp(app) },
-                                onLongClick = {}
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = custom?.customLabel ?: app.originalLabel,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = SilverPrimary
-                            )
-                        }
-                    }
-                }
-
-                if (contacts.isNotEmpty()) {
-                    item {
-                        Text("Contacts", style = MaterialTheme.typography.labelSmall, color = accentColor, modifier = Modifier.padding(top = 6.dp))
-                    }
-                    items(contacts, key = { it.id }) { contact ->
-                        GlassSurface(
-                            material = prefs.activeGlassMaterial,
-                            shape = RoundedCornerShape(16.dp),
-                            safeMode = prefs.safeModeEnabled,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    contact.phoneNumber?.let { num ->
-                                        val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$num"))
-                                        context.startActivity(dial)
-                                    }
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Phone, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(contact.displayName, color = SilverPrimary, style = MaterialTheme.typography.titleMedium)
-                                    contact.phoneNumber?.let { Text(it, color = SilverMuted, style = MaterialTheme.typography.labelSmall) }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

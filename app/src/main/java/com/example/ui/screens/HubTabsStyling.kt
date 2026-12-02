@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Wallpaper
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -55,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.apps.AppCategory
 import com.example.data.apps.InstalledApp
 import com.example.data.local.AppCustomizationEntity
 import com.example.data.local.LayoutSnapshotEntity
@@ -318,6 +318,7 @@ fun HubCustomizationTab(
     installedApps: List<InstalledApp>,
     customizations: Map<String, AppCustomizationEntity>,
     accentColor: Color,
+    getCachedIcon: (String) -> ImageBitmap?,
     loadIcon: suspend (InstalledApp) -> ImageBitmap?,
     onSelectPendingControlCenter: (ControlCenterDesign) -> Unit,
     onUpdateGrid: (Int, Int, Int, Boolean) -> Unit,
@@ -325,18 +326,21 @@ fun HubCustomizationTab(
     onSelectIslandMode: (IslandMode) -> Unit,
     onToggleReduceMotion: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
-    onSaveAppCustomization: (InstalledApp, String?, String?) -> Unit,
+    onSaveAppCustomization: (InstalledApp, String?, String?, AppCategory?) -> Unit,
     onResetAppCustomization: (String) -> Unit
 ) {
     var editingApp by remember { mutableStateOf<InstalledApp?>(null) }
-    var labelDraft by remember { mutableStateOf("") }
-    var iconUriDraft by remember { mutableStateOf<String?>(null) }
+    var appFilterQuery by remember { mutableStateOf("") }
 
-    val iconPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            iconUriDraft = uri.toString()
+    val filteredApps = remember(installedApps, customizations, appFilterQuery) {
+        if (appFilterQuery.isBlank()) {
+            installedApps
+        } else {
+            installedApps.filter { app ->
+                val label = customizations[app.appKey]?.customLabel ?: app.originalLabel
+                label.contains(appFilterQuery, ignoreCase = true) ||
+                    app.packageName.contains(appFilterQuery, ignoreCase = true)
+            }
         }
     }
 
@@ -476,10 +480,10 @@ fun HubCustomizationTab(
             }
         }
 
-        // App Labels & Icons (MARK 31 Only)
+        // App Labels, Icons & Categories (MARK 31 Only)
         item {
             Text(
-                "App Labels & Icons (Inside MARK 31 Only)",
+                "App Labels, Icons & Categories (Inside MARK 31 Only)",
                 style = MaterialTheme.typography.titleMedium,
                 color = SilverPrimary
             )
@@ -488,9 +492,20 @@ fun HubCustomizationTab(
                 style = MaterialTheme.typography.labelSmall,
                 color = SilverMuted
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = appFilterQuery,
+                onValueChange = { appFilterQuery = it },
+                placeholder = { Text("Search all ${installedApps.size} installed apps…") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("customize_apps_search_input")
+            )
         }
 
-        items(installedApps.take(30), key = { it.appKey }) { app ->
+        items(filteredApps, key = { it.appKey }) { app ->
             val custom = customizations[app.appKey]
             GlassSurface(
                 material = prefs.activeGlassMaterial,
@@ -498,11 +513,7 @@ fun HubCustomizationTab(
                 safeMode = prefs.safeModeEnabled,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
-                        editingApp = app
-                        labelDraft = custom?.customLabel ?: app.originalLabel
-                        iconUriDraft = custom?.customIconUri
-                    }
+                    .clickable { editingApp = app }
             ) {
                 Row(
                     modifier = Modifier.padding(10.dp),
@@ -516,6 +527,7 @@ fun HubCustomizationTab(
                         showLabel = false,
                         editMode = false,
                         reduceMotion = true,
+                        getCachedIcon = getCachedIcon,
                         loadIcon = loadIcon,
                         onClick = {},
                         onLongClick = {}
@@ -532,44 +544,16 @@ fun HubCustomizationTab(
     }
 
     editingApp?.let { target ->
-        AlertDialog(
-            onDismissRequest = { editingApp = null },
-            containerColor = Color(0xFF141820),
-            title = { Text("Customize ${target.originalLabel}", color = SilverPrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = labelDraft,
-                        onValueChange = { labelDraft = it },
-                        label = { Text("Custom MARK 31 Label") },
-                        singleLine = true
-                    )
-                    OutlinedButton(onClick = {
-                        iconPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }) {
-                        Text(if (iconUriDraft != null) "Custom Icon Selected (Tap to Change)" else "Pick Custom Icon Image")
-                    }
-                    TextButton(onClick = {
-                        onResetAppCustomization(target.appKey)
-                        editingApp = null
-                    }) {
-                        Text("Reset to Original", color = Color(0xFFFBBF24))
-                    }
-                }
+        CustomizeAppDialog(
+            app = target,
+            existing = customizations[target.appKey],
+            accentColor = accentColor,
+            onSave = { label, uri, category ->
+                onSaveAppCustomization(target, label, uri, category)
             },
-            confirmButton = {
-                Button(onClick = {
-                    onSaveAppCustomization(target, labelDraft, iconUriDraft)
-                    editingApp = null
-                }) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingApp = null }) {
-                    Text("Cancel")
-                }
-            }
+            onReset = { onResetAppCustomization(target.appKey) },
+            onDismiss = { editingApp = null }
         )
     }
 }
+
