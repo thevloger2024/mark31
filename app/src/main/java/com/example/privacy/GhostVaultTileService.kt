@@ -1,5 +1,6 @@
 package com.example.privacy
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -7,6 +8,7 @@ import android.service.quicksettings.TileService
 import com.example.MainActivity
 
 class GhostVaultTileService : TileService() {
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         val intent = Intent(this, MainActivity::class.java).apply {

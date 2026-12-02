@@ -1,6 +1,6 @@
 {
   "name": "MARK 31",
-  "description": "Native Android Liquid Glass launcher and customization hub with Unified Island, Ghost Vault, Control Center, and low-latency Avi AI.",
+  "description": "Native Android Liquid Glass launcher and customization hub with Unified Island, Ghost Vault, and Control Center.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

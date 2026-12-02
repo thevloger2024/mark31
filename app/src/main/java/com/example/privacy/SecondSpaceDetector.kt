@@ -23,7 +23,11 @@ class SecondSpaceDetector(private val context: Context) {
         val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
         val multiUser = userManager?.let { UserManager.supportsMultipleUsers() } ?: false
         val privateSpaceSupported = Build.VERSION.SDK_INT >= 35
-        val profileCount = runCatching { launcherApps?.profiles?.size ?: 1 }.getOrDefault(1)
+        val profileCount = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { launcherApps?.profiles?.size ?: 1 }.getOrDefault(1)
+        } else {
+            1
+        }
         val privateActive = privateSpaceSupported && isDefaultLauncher && profileCount > 1
 
         val manufacturer = Build.MANUFACTURER.orEmpty()

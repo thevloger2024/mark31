@@ -9,7 +9,6 @@
     <string name="cd_app_icon">App icon</string>
     <string name="cd_open_hub">Open MARK 31 Hub</string>
     <string name="cd_open_control_center">Open Control Center</string>
-    <string name="cd_avi_ai">Ask Avi AI</string>
     <string name="cd_ghost_vault">Ghost Vault</string>
     <string name="cd_back">Navigate back</string>
 </resources>

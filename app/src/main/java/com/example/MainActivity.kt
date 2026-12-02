@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.PermissionKey
-import com.example.core.configureAppCheck
 import com.example.island.IslandEngine
 import com.example.ui.HubTab
 import com.example.ui.Mark31ViewModel
@@ -45,7 +44,6 @@ import com.example.ui.screens.HubThemesTab
 import com.example.ui.screens.HubCustomizationTab
 import com.example.ui.screens.LauncherDesktopScreen
 import com.example.ui.screens.OnboardingScreen
-import com.example.ui.sheets.AviAiSheet
 import com.example.ui.sheets.ControlCenterModal
 import com.example.ui.sheets.DiagnosticsSafeModeModal
 import com.example.ui.sheets.PermissionsCenterModal
@@ -73,9 +71,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // STEP 1 (Mandatory): Configure App Check with launch intent before any UI or ViewModel
-        configureAppCheck(this, intent)
 
         enableEdgeToEdge()
         handleLaunchIntent(intent)
@@ -146,7 +141,6 @@ private fun Mark31RootHost(
     val permissions by vm.permissions.collectAsStateWithLifecycle()
     val secondSpaceCaps by vm.secondSpaceCaps.collectAsStateWithLifecycle()
     val controlSnapshot by vm.controlSnapshot.collectAsStateWithLifecycle()
-    val aviState by vm.aviState.collectAsStateWithLifecycle()
     val spotlightContacts by vm.spotlightContacts.collectAsStateWithLifecycle()
     val lastKnownGood by vm.lastKnownGood.collectAsStateWithLifecycle()
     val diagnosticLogs by vm.diagnosticLogs.collectAsStateWithLifecycle()
@@ -164,7 +158,6 @@ private fun Mark31RootHost(
     var showControlCenter by remember { mutableStateOf(false) }
     var showPermissionsCenter by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
-    var showAviSheet by remember { mutableStateOf(false) }
     var showWidgetPicker by remember { mutableStateOf(false) }
 
     var pendingWidgetId by remember { mutableStateOf(-1) }
@@ -197,7 +190,6 @@ private fun Mark31RootHost(
                 showControlCenter = false
                 showPermissionsCenter = false
                 showDiagnostics = false
-                showAviSheet = false
                 showWidgetPicker = false
                 onConsumeLaunchSignal()
             }
@@ -322,7 +314,6 @@ private fun Mark31RootHost(
                     availableWidgets = availableWidgets,
                     widgetManager = vm.widgetManager,
                     islandState = islandState,
-                    aviState = aviState,
                     spotlightContacts = spotlightContacts,
                     loadIcon = vm::getAppIcon,
                     onLaunchApp = vm::launchApp,
@@ -344,9 +335,7 @@ private fun Mark31RootHost(
                         activeHubTab = HubTab.PRIVACY
                         surface = RootSurface.HUB
                     },
-                    onOpenAviSheet = { showAviSheet = true },
                     onRequestRoleHome = requestRoleHome,
-                    onAskAvi = vm::askAvi,
                     onSpotlightQueryChanged = vm::updateSpotlightQuery,
                     onOpenAppInfo = vm.appDiscovery::openAppInfo,
                     onUninstallApp = vm.appDiscovery::requestUninstall,
@@ -376,7 +365,6 @@ private fun Mark31RootHost(
                             },
                             onOpenPermissionsCenter = { showPermissionsCenter = true },
                             onOpenDiagnostics = { showDiagnostics = true },
-                            onOpenAviSheet = { showAviSheet = true },
                             onOpenWidgetPicker = { showWidgetPicker = true },
                             onSelectFocusMode = { mode ->
                                 coroutineScope.launch { vm.prefsRepo.setFocusMode(mode) }
@@ -495,19 +483,6 @@ private fun Mark31RootHost(
                 onOpenHomeSettings = { vm.permissionManager.openSafeSettingsIntent(PermissionKey.ROLE_HOME) },
                 onBuildExportJson = vm::buildRedactedDiagnosticsJson,
                 onDismiss = { showDiagnostics = false }
-            )
-        }
-
-        if (showAviSheet) {
-            AviAiSheet(
-                prefs = prefs,
-                aviState = aviState,
-                hasMicPermission = vm.permissionManager.hasRuntimePermission(Manifest.permission.RECORD_AUDIO),
-                accentColor = themePreset.primaryAccent,
-                onAskAvi = vm::askAvi,
-                onClear = vm::clearAviState,
-                onRequestMicPermission = { runtimePermLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                onDismiss = { showAviSheet = false }
             )
         }
 

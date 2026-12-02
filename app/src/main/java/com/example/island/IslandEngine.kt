@@ -51,14 +51,6 @@ enum class IslandPresentation {
     BANNER
 }
 
-enum class AviActivityPhase {
-    IDLE,
-    LISTENING,
-    THINKING,
-    SPEAKING,
-    RESULT_AVAILABLE
-}
-
 sealed interface LiveActivity {
     val id: String
     val priority: Int
@@ -105,14 +97,6 @@ sealed interface LiveActivity {
     ) : LiveActivity {
         override val priority: Int = if (isCall) 6 else 2
     }
-
-    data class AviAi(
-        override val id: String = "avi_ai",
-        val phase: AviActivityPhase,
-        val previewText: String
-    ) : LiveActivity {
-        override val priority: Int = 5
-    }
 }
 
 data class IslandBannerAction(
@@ -146,8 +130,7 @@ data class IslandUiState(
 
 /**
  * Single shared Unified Island state machine supporting both IOS and NOTHING renderers,
- * Mode A (in-Home) & Mode B (overlay), genuine MediaSession/Battery/Timer/Notification inputs,
- * and the Avi AI live state hook.
+ * Mode A (in-Home) & Mode B (overlay), and genuine MediaSession/Battery/Timer/Notification inputs.
  */
 object IslandEngine {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -201,14 +184,6 @@ object IslandEngine {
             IslandMode.MODE_A_IN_HOME
         }
         _state.update { it.copy(mode = effectiveMode) }
-    }
-
-    fun updateAviState(phase: AviActivityPhase, preview: String) {
-        if (phase == AviActivityPhase.IDLE) {
-            removeActivity("avi_ai")
-        } else {
-            upsertActivity(LiveActivity.AviAi(phase = phase, previewText = preview))
-        }
     }
 
     fun startTimer(durationSeconds: Long, label: String = "Focus Timer") {

@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
@@ -57,7 +56,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.prefs.IslandStyle
-import com.example.island.AviActivityPhase
 import com.example.island.IslandEngine
 import com.example.island.IslandNotificationBanner
 import com.example.island.IslandPresentation
@@ -310,23 +308,6 @@ private fun CompactActivityContent(
                     modifier = Modifier.widthIn(max = 170.dp)
                 )
             }
-            is LiveActivity.AviAi -> {
-                val label = when (activity.phase) {
-                    AviActivityPhase.LISTENING -> "Avi Listening"
-                    AviActivityPhase.THINKING -> "Avi Thinking…"
-                    AviActivityPhase.SPEAKING, AviActivityPhase.RESULT_AVAILABLE -> activity.previewText
-                    AviActivityPhase.IDLE -> "Avi Ready"
-                }
-                Text(
-                    text = label,
-                    color = SilverPrimary,
-                    fontSize = 12.sp,
-                    fontFamily = fontFamily,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 200.dp)
-                )
-            }
         }
     }
 }
@@ -358,7 +339,6 @@ private fun ExpandedActivityContent(
                         is LiveActivity.Timer -> activity.label
                         is LiveActivity.Battery -> "Power Telemetry"
                         is LiveActivity.OngoingProgress -> activity.title
-                        is LiveActivity.AviAi -> "Avi AI • Gemini 3.1 Flash-Lite"
                     },
                     color = SilverPrimary,
                     fontWeight = FontWeight.SemiBold,
@@ -459,14 +439,6 @@ private fun ExpandedActivityContent(
                     }
                 }
             }
-            is LiveActivity.AviAi -> {
-                Text(
-                    text = activity.previewText.ifBlank { "Processing request…" },
-                    color = SilverPrimary,
-                    fontSize = 13.sp,
-                    fontFamily = fontFamily
-                )
-            }
         }
     }
 }
@@ -552,5 +524,4 @@ private fun iconForActivity(activity: LiveActivity) = when (activity) {
     is LiveActivity.Timer -> Icons.Default.Timer
     is LiveActivity.Battery -> Icons.Default.BatteryChargingFull
     is LiveActivity.OngoingProgress -> if (activity.isCall) Icons.Default.Call else Icons.Default.Notifications
-    is LiveActivity.AviAi -> Icons.Default.AutoAwesome
 }

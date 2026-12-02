@@ -138,7 +138,7 @@ fun OnboardingScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "A calm, offline-first Liquid Glass Android launcher with a cutout-aware Unified Island, Ghost Vault, Control Center, and low-latency Avi AI.",
+                            text = "A calm, offline-first Liquid Glass Android launcher with a cutout-aware Unified Island, Ghost Vault, and Control Center.",
                             style = MaterialTheme.typography.bodyLarge,
                             color = SilverMuted
                         )
@@ -269,7 +269,7 @@ fun OnboardingScreen(
                         }
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Swipe down on the middle of the desktop for Spotlight + Avi AI. Long-press the MARK 31 emblem to open Ghost Vault. Tap the Hub icon in the dock to open Privacy, Themes, and Customization.",
+                            text = "Swipe down on the middle of the desktop for Spotlight Search. Long-press the MARK 31 emblem to open Ghost Vault. Tap the Hub icon in the dock to open Privacy, Themes, and Customization.",
                             style = MaterialTheme.typography.bodyLarge,
                             color = SilverMuted
                         )

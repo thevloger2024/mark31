@@ -100,7 +100,11 @@ class AppDiscoveryRepository(private val context: Context) {
 
     suspend fun loadInstalledApps(includeUsageStats: Boolean): List<InstalledApp> = withContext(Dispatchers.IO) {
         val usageMap = if (includeUsageStats) loadRecentUsageMap() else emptyMap()
-        val profiles = runCatching { launcherApps.profiles }.getOrDefault(listOf(Process.myUserHandle()))
+        val profiles = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { launcherApps.profiles }.getOrDefault(listOf(Process.myUserHandle()))
+        } else {
+            listOf(Process.myUserHandle())
+        }
         val results = mutableListOf<InstalledApp>()
 
         for (profile in profiles) {

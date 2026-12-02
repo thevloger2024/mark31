@@ -4,11 +4,6 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -31,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BrightnessHigh
@@ -39,24 +33,18 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoNotDisturb
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Flight
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,13 +64,11 @@ import com.example.core.PermissionGroup
 import com.example.core.PermissionKey
 import com.example.data.local.DiagnosticLogEntity
 import com.example.data.prefs.Mark31Prefs
-import com.example.ui.AviUiState
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.EmeraldStatus
 import com.example.ui.theme.GlassSurface
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NothingRedAccent
-import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SilverMuted
 import com.example.ui.theme.SilverPrimary
 
@@ -449,181 +435,6 @@ fun DiagnosticsSafeModeModal(
                             Text(log.message, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFontFamily), color = SilverPrimary)
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun AviAiSheet(
-    prefs: Mark31Prefs,
-    aviState: AviUiState,
-    hasMicPermission: Boolean,
-    accentColor: Color,
-    onAskAvi: (String) -> Unit,
-    onClear: () -> Unit,
-    onRequestMicPermission: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    BackHandler { onDismiss() }
-    val context = LocalContext.current
-    var prompt by remember { mutableStateOf("") }
-    var isListening by remember { mutableStateOf(false) }
-
-    val speechRecognizer = remember(context) {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        } else null
-    }
-
-    DisposableEffect(speechRecognizer) {
-        onDispose { runCatching { speechRecognizer?.destroy() } }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.86f))
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(16.dp)
-    ) {
-        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = accentColor)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text("Avi AI Assistant", style = MaterialTheme.typography.headlineMedium, color = SilverPrimary)
-                        Text("Powered by Gemini 3.1 Flash-Lite • Low-Latency Stream", style = MaterialTheme.typography.labelSmall, color = accentColor)
-                    }
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close Avi AI", tint = SilverPrimary)
-                }
-            }
-
-            GlassSurface(
-                material = prefs.activeGlassMaterial,
-                accentColor = accentColor,
-                safeMode = prefs.safeModeEnabled,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    when (aviState) {
-                        AviUiState.Idle -> {
-                            Text(
-                                text = "Ask Avi anything—summarize your day, troubleshoot Android launcher settings, draft a quick message, or ask about MARK 31 features.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = SilverMuted
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("Quick focus tip", "Explain Private Space").forEach { suggestion ->
-                                    Surface(
-                                        onClick = { onAskAvi(suggestion) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = accentColor.copy(alpha = 0.16f)
-                                    ) {
-                                        Text(suggestion, style = MaterialTheme.typography.labelSmall, color = SilverPrimary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
-                                    }
-                                }
-                            }
-                        }
-                        AviUiState.Thinking -> {
-                            Text("Thinking with Gemini 3.1 Flash-Lite…", color = accentColor, style = MaterialTheme.typography.bodyLarge)
-                        }
-                        is AviUiState.Streaming -> {
-                            Text(aviState.prompt, color = SilverMuted, style = MaterialTheme.typography.labelSmall)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(aviState.text, color = SilverPrimary, style = MaterialTheme.typography.bodyLarge)
-                        }
-                        is AviUiState.Success -> {
-                            Text(aviState.prompt, color = SilverMuted, style = MaterialTheme.typography.labelSmall)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(aviState.text, color = SilverPrimary, style = MaterialTheme.typography.bodyLarge)
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Latency: ${aviState.latencyMs} ms", style = MaterialTheme.typography.labelSmall, color = EmeraldStatus)
-                                TextButton(onClick = onClear) {
-                                    Text("Clear", color = SilverMuted)
-                                }
-                            }
-                        }
-                        is AviUiState.Error -> {
-                            Text(aviState.message, color = NothingRedAccent, style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = prompt,
-                    onValueChange = { prompt = it },
-                    placeholder = { Text(if (isListening) "Listening…" else "Ask Avi…") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.weight(1f).testTag("avi_prompt_input")
-                )
-                IconButton(onClick = {
-                    if (!hasMicPermission) {
-                        onRequestMicPermission()
-                    } else if (speechRecognizer != null) {
-                        isListening = true
-                        speechRecognizer.setRecognitionListener(object : RecognitionListener {
-                            override fun onResults(results: Bundle?) {
-                                isListening = false
-                                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                                if (!spoken.isNullOrBlank()) {
-                                    prompt = spoken
-                                    onAskAvi(spoken)
-                                }
-                            }
-                            override fun onError(error: Int) { isListening = false }
-                            override fun onReadyForSpeech(params: Bundle?) {}
-                            override fun onBeginningOfSpeech() {}
-                            override fun onRmsChanged(rmsdB: Float) {}
-                            override fun onBufferReceived(buffer: ByteArray?) {}
-                            override fun onEndOfSpeech() {}
-                            override fun onPartialResults(partialResults: Bundle?) {}
-                            override fun onEvent(eventType: Int, params: Bundle?) {}
-                        })
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        }
-                        speechRecognizer.startListening(intent)
-                    }
-                }) {
-                    Icon(Icons.Default.Mic, contentDescription = "Voice input", tint = if (isListening) NothingRedAccent else SilverPrimary)
-                }
-                Button(
-                    onClick = {
-                        if (prompt.isNotBlank()) {
-                            val p = prompt
-                            prompt = ""
-                            onAskAvi(p)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = ObsidianBlack),
-                    modifier = Modifier.testTag("avi_send_button")
-                ) {
-                    Icon(Icons.Default.Send, contentDescription = "Send to Avi")
                 }
             }
         }

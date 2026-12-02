@@ -7,8 +7,6 @@ import android.content.Intent
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.ai.AviAiRepository
-import com.example.ai.AviStreamEvent
 import com.example.controlcenter.SystemControlSnapshot
 import com.example.controlcenter.SystemControlsRepository
 import com.example.core.HapticCue
@@ -34,7 +32,6 @@ import com.example.data.prefs.IslandMode
 import com.example.data.prefs.IslandStyle
 import com.example.data.prefs.Mark31PreferencesRepository
 import com.example.data.prefs.Mark31Prefs
-import com.example.island.AviActivityPhase
 import com.example.island.IslandEngine
 import com.example.island.IslandOverlayHost
 import com.example.privacy.SecondSpaceCapabilities
@@ -46,7 +43,6 @@ import com.example.wallpaper.WallpaperCatalog
 import com.example.wallpaper.WallpaperEntry
 import com.example.wallpaper.WallpaperTarget
 import com.example.widgets.LauncherAppWidgetManager
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -58,14 +54,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-
-sealed interface AviUiState {
-    data object Idle : AviUiState
-    data object Thinking : AviUiState
-    data class Streaming(val prompt: String, val text: String) : AviUiState
-    data class Success(val prompt: String, val text: String, val latencyMs: Long) : AviUiState
-    data class Error(val message: String, val isOfflineFallback: Boolean = false) : AviUiState
-}
 
 enum class HubTab(val label: String) {
     HOME("Home"),
@@ -95,7 +83,6 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
     val permissionManager = PermissionManager(application)
     val haptics = HapticsManager(application)
     val appDiscovery = AppDiscoveryRepository(application)
-    val aviRepo = AviAiRepository(application)
     val systemControls = SystemControlsRepository(application)
     val wallpaperApplier = WallpaperApplier(application)
     val secondSpaceDetector = SecondSpaceDetector(application)
@@ -143,9 +130,6 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
     private val _controlSnapshot = MutableStateFlow(SystemControlSnapshot())
     val controlSnapshot: StateFlow<SystemControlSnapshot> = _controlSnapshot.asStateFlow()
 
-    private val _aviState = MutableStateFlow<AviUiState>(AviUiState.Idle)
-    val aviState: StateFlow<AviUiState> = _aviState.asStateFlow()
-
     private val _spotlightContacts = MutableStateFlow<List<ContactSearchResult>>(emptyList())
     val spotlightContacts: StateFlow<List<ContactSearchResult>> = _spotlightContacts.asStateFlow()
 
@@ -157,8 +141,6 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _availableExternalWidgets = MutableStateFlow<List<AppWidgetProviderInfo>>(emptyList())
     val availableExternalWidgets: StateFlow<List<AppWidgetProviderInfo>> = _availableExternalWidgets.asStateFlow()
-
-    private var aviJob: Job? = null
 
     init {
         IslandEngine.attachSystemBatteryMonitor(application)
@@ -414,47 +396,6 @@ class Mark31ViewModel(application: Application) : AndroidViewModel(application) 
             customizationDao.deleteCustomization(appKey)
             _statusBanner.value = "Restored original label and icon."
         }
-    }
-
-    fun askAvi(prompt: String) {
-        aviJob?.cancel()
-        val appNames = _installedApps.value
-            .filterNot { it.appKey in prefs.value.hiddenAppKeys }
-            .map { it.originalLabel }
-
-        aviJob = viewModelScope.launch {
-            IslandEngine.updateAviState(AviActivityPhase.THINKING, "Thinking…")
-            aviRepo.askStream(prompt, appNames).collect { event ->
-                when (event) {
-                    AviStreamEvent.Thinking -> {
-                        _aviState.value = AviUiState.Thinking
-                        IslandEngine.updateAviState(AviActivityPhase.THINKING, "Avi thinking…")
-                    }
-                    is AviStreamEvent.Streaming -> {
-                        _aviState.value = AviUiState.Streaming(prompt, event.partialText)
-                        IslandEngine.updateAviState(AviActivityPhase.SPEAKING, event.partialText.take(64))
-                    }
-                    is AviStreamEvent.Completed -> {
-                        _aviState.value = AviUiState.Success(prompt, event.fullText, event.latencyMs)
-                        IslandEngine.updateAviState(
-                            AviActivityPhase.RESULT_AVAILABLE,
-                            event.fullText.take(64)
-                        )
-                    }
-                    is AviStreamEvent.Error -> {
-                        _aviState.value = AviUiState.Error(event.message, event.isOfflineFallback)
-                        IslandEngine.updateAviState(AviActivityPhase.IDLE, "")
-                        logDiagnostic("WARN", "AviAI", event.message)
-                    }
-                }
-            }
-        }
-    }
-
-    fun clearAviState() {
-        aviJob?.cancel()
-        _aviState.value = AviUiState.Idle
-        IslandEngine.updateAviState(AviActivityPhase.IDLE, "")
     }
 
     fun updateSpotlightQuery(query: String) {

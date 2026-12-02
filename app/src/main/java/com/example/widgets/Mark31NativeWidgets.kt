@@ -45,7 +45,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.prefs.GlassMaterial
@@ -80,7 +79,6 @@ fun Mark31WidgetStackCard(
     safeMode: Boolean,
     islandState: IslandUiState,
     initialPage: Int = 0,
-    onAskAvi: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var activeIndex by remember { mutableIntStateOf(initialPage) }
@@ -129,8 +127,7 @@ fun Mark31WidgetStackCard(
                 when (widgetPages[activeIndex]) {
                     NativeWidgetType.CLOCK_GLANCE -> ClockGlanceWidgetContent(
                         islandStyle = islandStyle,
-                        accentColor = accentColor,
-                        onAskAvi = onAskAvi
+                        accentColor = accentColor
                     )
                     NativeWidgetType.TIMER -> TimerWidgetContent(
                         islandState = islandState,
@@ -168,8 +165,7 @@ fun Mark31WidgetStackCard(
 @Composable
 private fun ClockGlanceWidgetContent(
     islandStyle: IslandStyle,
-    accentColor: Color,
-    onAskAvi: () -> Unit
+    accentColor: Color
 ) {
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -215,29 +211,6 @@ private fun ClockGlanceWidgetContent(
                     text = dateText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = SilverMuted
-                )
-            }
-        }
-
-        Surface(
-            onClick = onAskAvi,
-            shape = RoundedCornerShape(16.dp),
-            color = accentColor.copy(alpha = 0.16f)
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "AVI AI",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accentColor,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Tap to ask",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SilverPrimary
                 )
             }
         }

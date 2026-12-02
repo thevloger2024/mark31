@@ -40,7 +40,6 @@ enum class PermissionKey {
     BIOMETRIC_AUTH,
     POST_NOTIFICATIONS,
     READ_CONTACTS,
-    RECORD_AUDIO,
     DND_POLICY,
     PRIVATE_SPACE_ACCESS,
     GROUP_D_SYSTEM_PRIVILEGES
@@ -188,11 +187,6 @@ class PermissionManager(private val context: Context) {
         } else {
             PermissionAccessState.NotGranted
         }
-        val mic = if (hasRuntimePermission(Manifest.permission.RECORD_AUDIO)) {
-            PermissionAccessState.Granted
-        } else {
-            PermissionAccessState.NotGranted
-        }
         val dndMgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         val dndState = if (dndMgr?.isNotificationPolicyAccessGranted == true) {
             PermissionAccessState.Granted
@@ -221,7 +215,7 @@ class PermissionManager(private val context: Context) {
                 featureReason = "Drives live media controls and grouped notification banners in the Unified Island.",
                 group = PermissionGroup.GROUP_C_SPECIAL_OR_ROLE,
                 state = if (notifListener) PermissionAccessState.Granted else PermissionAccessState.NotGranted,
-                fallbackNote = "In-app timer, battery, and Avi AI still run in the Island without notification access.",
+                fallbackNote = "In-app timer and battery status still run in the Island without notification access.",
                 canOpenSettings = true
             ),
             PermissionEntry(
@@ -278,18 +272,8 @@ class PermissionManager(private val context: Context) {
                 featureReason = "Lets you search device contacts directly from Spotlight.",
                 group = PermissionGroup.GROUP_B_RUNTIME,
                 state = contacts,
-                fallbackNote = "Spotlight works for apps and Avi AI without Contacts access.",
+                fallbackNote = "Spotlight searches all installed apps without Contacts access.",
                 runtimePermission = Manifest.permission.READ_CONTACTS,
-                canOpenSettings = true
-            ),
-            PermissionEntry(
-                key = PermissionKey.RECORD_AUDIO,
-                title = "Microphone (Optional Avi Voice)",
-                featureReason = "Enables spoken prompts to Avi AI via Android SpeechRecognizer.",
-                group = PermissionGroup.GROUP_B_RUNTIME,
-                state = mic,
-                fallbackNote = "Type prompts to Avi AI anytime with zero microphone access.",
-                runtimePermission = Manifest.permission.RECORD_AUDIO,
                 canOpenSettings = true
             ),
             PermissionEntry(

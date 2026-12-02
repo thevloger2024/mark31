@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Home
@@ -81,7 +80,6 @@ fun HubHomeTab(
     onOpenControlCenter: () -> Unit,
     onOpenPermissionsCenter: () -> Unit,
     onOpenDiagnostics: () -> Unit,
-    onOpenAviSheet: () -> Unit,
     onOpenWidgetPicker: () -> Unit,
     onSelectFocusMode: (FocusMode) -> Unit,
     onOpenOnboarding: () -> Unit
@@ -145,16 +143,6 @@ fun HubHomeTab(
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuickActionTile(
-                    icon = Icons.Default.AutoAwesome,
-                    title = "Avi AI",
-                    subtitle = "Gemini 3.1 Flash-Lite",
-                    accentColor = accentColor,
-                    material = prefs.activeGlassMaterial,
-                    safeMode = prefs.safeModeEnabled,
-                    modifier = Modifier.weight(1f).testTag("hub_open_avi_button"),
-                    onClick = onOpenAviSheet
-                )
-                QuickActionTile(
                     icon = Icons.Default.Tune,
                     title = "Control Center",
                     subtitle = prefs.activeControlCenterDesign.displayName,
@@ -164,11 +152,6 @@ fun HubHomeTab(
                     modifier = Modifier.weight(1f).testTag("hub_open_cc_button"),
                     onClick = onOpenControlCenter
                 )
-            }
-        }
-
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuickActionTile(
                     icon = Icons.Default.Security,
                     title = "Permissions",
@@ -179,6 +162,11 @@ fun HubHomeTab(
                     modifier = Modifier.weight(1f).testTag("hub_open_permissions_button"),
                     onClick = onOpenPermissionsCenter
                 )
+            }
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuickActionTile(
                     icon = Icons.Default.Build,
                     title = "Safe Mode & Health",
@@ -189,11 +177,6 @@ fun HubHomeTab(
                     modifier = Modifier.weight(1f).testTag("hub_open_diagnostics_button"),
                     onClick = onOpenDiagnostics
                 )
-            }
-        }
-
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 QuickActionTile(
                     icon = Icons.Default.Widgets,
                     title = "Add Widget",
@@ -204,17 +187,20 @@ fun HubHomeTab(
                     modifier = Modifier.weight(1f).testTag("hub_open_widgets_button"),
                     onClick = onOpenWidgetPicker
                 )
-                QuickActionTile(
-                    icon = Icons.Default.Shield,
-                    title = "Island Timer Test",
-                    subtitle = "${islandState.activities.size} live activity",
-                    accentColor = accentColor,
-                    material = prefs.activeGlassMaterial,
-                    safeMode = prefs.safeModeEnabled,
-                    modifier = Modifier.weight(1f),
-                    onClick = { IslandEngine.startTimer(60L, "Quick Timer") }
-                )
             }
+        }
+
+        item {
+            QuickActionTile(
+                icon = Icons.Default.Shield,
+                title = "Island Timer Test",
+                subtitle = "${islandState.activities.size} live activity",
+                accentColor = accentColor,
+                material = prefs.activeGlassMaterial,
+                safeMode = prefs.safeModeEnabled,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { IslandEngine.startTimer(60L, "Quick Timer") }
+            )
         }
 
         item {

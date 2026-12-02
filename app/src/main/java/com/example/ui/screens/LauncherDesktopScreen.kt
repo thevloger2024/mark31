@@ -46,7 +46,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
@@ -105,7 +104,6 @@ import com.example.data.prefs.IslandMode
 import com.example.data.prefs.Mark31Prefs
 import com.example.island.IslandEngine
 import com.example.island.IslandUiState
-import com.example.ui.AviUiState
 import com.example.ui.components.UnifiedIslandOverlayCard
 import com.example.ui.theme.GlassSurface
 import com.example.ui.theme.IceCyanHighlight
@@ -131,7 +129,6 @@ fun LauncherDesktopScreen(
     availableWidgets: List<AppWidgetProviderInfo>,
     widgetManager: LauncherAppWidgetManager,
     islandState: IslandUiState,
-    aviState: AviUiState,
     spotlightContacts: List<ContactSearchResult>,
     loadIcon: suspend (InstalledApp) -> ImageBitmap?,
     onLaunchApp: (InstalledApp) -> Unit,
@@ -144,9 +141,7 @@ fun LauncherDesktopScreen(
     onOpenHub: () -> Unit,
     onOpenControlCenter: () -> Unit,
     onOpenGhostVault: () -> Unit,
-    onOpenAviSheet: () -> Unit,
     onRequestRoleHome: () -> Unit,
-    onAskAvi: (String) -> Unit,
     onSpotlightQueryChanged: (String) -> Unit,
     onOpenAppInfo: (String) -> Unit,
     onUninstallApp: (String) -> Unit,
@@ -354,7 +349,6 @@ fun LauncherDesktopScreen(
                         onOpenFolder = { openFolder = it },
                         onSelectItemForEdit = { selectedItemForAction = it },
                         onOpenSpotlight = { spotlightOpen = true },
-                        onAskAvi = onOpenAviSheet,
                         onAddNativeWidget = onAddNativeWidget
                     )
                 } else {
@@ -393,7 +387,7 @@ fun LauncherDesktopScreen(
                     ) {
                         Icon(Icons.Default.Search, contentDescription = "Open Spotlight", tint = SilverMuted, modifier = Modifier.size(13.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Search & Avi", style = MaterialTheme.typography.labelSmall, color = SilverMuted)
+                        Text("Spotlight", style = MaterialTheme.typography.labelSmall, color = SilverMuted)
                     }
                 }
 
@@ -553,14 +547,13 @@ fun LauncherDesktopScreen(
             )
         }
 
-        // 8. Spotlight Search + Live Avi AI Overlay
+        // 8. Spotlight Search Overlay
         AnimatedVisibility(visible = spotlightOpen) {
             SpotlightSearchOverlay(
                 prefs = prefs,
                 apps = visibleApps,
                 customizations = customizations,
                 contacts = spotlightContacts,
-                aviState = aviState,
                 accentColor = activeTheme.primaryAccent,
                 loadIcon = loadIcon,
                 onQueryChanged = onSpotlightQueryChanged,
@@ -568,7 +561,6 @@ fun LauncherDesktopScreen(
                     spotlightOpen = false
                     onLaunchApp(it)
                 },
-                onAskAvi = onAskAvi,
                 onDismiss = { spotlightOpen = false }
             )
         }
@@ -639,7 +631,6 @@ private fun DesktopHomePage(
     onOpenFolder: (FolderEntity) -> Unit,
     onSelectItemForEdit: (DesktopItemEntity) -> Unit,
     onOpenSpotlight: () -> Unit,
-    onAskAvi: () -> Unit,
     onAddNativeWidget: () -> Unit
 ) {
     BoxWithConstraints(
@@ -667,8 +658,7 @@ private fun DesktopHomePage(
                         islandStyle = prefs.islandStyle,
                         accentColor = accentColor,
                         safeMode = prefs.safeModeEnabled,
-                        islandState = islandState,
-                        onAskAvi = onAskAvi
+                        islandState = islandState
                     )
                 } else if (slot.appWidgetId != -1) {
                     val info = availableWidgets.firstOrNull {
@@ -1175,12 +1165,10 @@ private fun SpotlightSearchOverlay(
     apps: List<InstalledApp>,
     customizations: Map<String, AppCustomizationEntity>,
     contacts: List<ContactSearchResult>,
-    aviState: AviUiState,
     accentColor: Color,
     loadIcon: suspend (InstalledApp) -> ImageBitmap?,
     onQueryChanged: (String) -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
-    onAskAvi: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1212,7 +1200,7 @@ private fun SpotlightSearchOverlay(
                         query = it
                         onQueryChanged(it)
                     },
-                    placeholder = { Text("Search apps, contacts, or ask Avi AI…") },
+                    placeholder = { Text("Search installed apps or contacts…") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = accentColor) },
                     singleLine = true,
                     shape = RoundedCornerShape(20.dp),
@@ -1227,53 +1215,6 @@ private fun SpotlightSearchOverlay(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
-
-            // Low-latency Avi AI Card
-            if (query.isNotBlank() || aviState !is AviUiState.Idle) {
-                GlassSurface(
-                    material = prefs.activeGlassMaterial,
-                    accentColor = accentColor,
-                    safeMode = prefs.safeModeEnabled,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Avi AI • Gemini 3.1 Flash-Lite", style = MaterialTheme.typography.labelSmall, color = accentColor)
-                            }
-                            if (query.isNotBlank()) {
-                                Surface(
-                                    onClick = { onAskAvi(query) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = accentColor.copy(alpha = 0.2f),
-                                    modifier = Modifier.testTag("spotlight_ask_avi_button")
-                                ) {
-                                    Text("Ask Avi", style = MaterialTheme.typography.labelSmall, color = SilverPrimary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        when (aviState) {
-                            AviUiState.Idle -> Text("Tap 'Ask Avi' for an instant answer.", color = SilverMuted, style = MaterialTheme.typography.bodyMedium)
-                            AviUiState.Thinking -> Text("Streaming response…", color = accentColor, style = MaterialTheme.typography.bodyMedium)
-                            is AviUiState.Streaming -> Text(aviState.text, color = SilverPrimary, style = MaterialTheme.typography.bodyMedium)
-                            is AviUiState.Success -> {
-                                Text(aviState.text, color = SilverPrimary, style = MaterialTheme.typography.bodyMedium)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text("${aviState.latencyMs} ms", style = MaterialTheme.typography.labelSmall, color = SilverMuted)
-                            }
-                            is AviUiState.Error -> Text(aviState.message, color = NothingRedAccent, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-            }
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
